@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.ai import context as context_module
 from app.ai.context import PreparedContext, prepare_context
+from app.ai.errors import AnalysisExecutionFailure
 from app.ai.openai_adapter import OpenAIAnalysisAdapter
-from app.ai.output import NarrativeItem, NumericAssertion, StructuredOutput
+from app.ai.output import NarrativeItem, NumericAssertion, RunnerOutput, StructuredOutput
 from app.ai.prompt import PROMPT_VERSION
 from app.ai.wire import WireOutput
 from app.api.analysis_job_schemas import RetryAnalysisJobRequest
@@ -32,8 +33,6 @@ from app.db.repositories import ConcurrencyConflict
 from app.domain.analysis_jobs import AnalysisJobServices, current_analysis_input
 from app.domain.reports import ReportServices
 from app.jobs.analysis_worker import (
-    AnalysisExecutionFailure,
-    RunnerOutput,
     analysis_task,
     execute_analysis,
     fail_stale_running,

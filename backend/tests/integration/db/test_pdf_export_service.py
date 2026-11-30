@@ -6,7 +6,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from pypdf import PdfWriter
@@ -14,7 +14,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.version_schemas import CreatePdfExportRequest, RetryPdfExportRequest
-from app.db.models import PdfExport, PdfExportAttempt, ReportVersion
+from app.db.models import PdfExport, PdfExportAttempt, Principal, Report, ReportDraft, ReportVersion
 from app.db.repositories import (
     ConcurrencyConflict,
     IdempotencyConflict,
@@ -28,7 +28,8 @@ from app.domain.pdf_exports import PdfExportServices
 from app.domain.reports import InvalidCursor
 from app.domain.version_service import VersionServices
 from app.jobs.pdf_worker import execute_pdf, fail_stale_running_pdf
-from app.pdf.errors import PdfRenderFailure
+from app.pdf.errors import PdfFailureCode, PdfRenderFailure
+from app.pdf.version import SavedVersion
 from app.storage.coordinator import StorageCoordinator
 from app.storage.errors import StorageErrorCode
 from app.storage.fake import FakeObjectStorage
@@ -58,7 +59,9 @@ def _pdf(label: str = "") -> bytes:
     return output.getvalue()
 
 
-async def _version(db_session: AsyncSession):
+async def _version(
+    db_session: AsyncSession,
+) -> tuple[Principal, Report, ReportDraft, ReportVersion]:
     owner, report, draft = await seed_report(db_session, subject=f"pdf-service-{uuid4()}")
     original = snapshot(report.id, limitation="Saved limitation")
     version = await create_report_version(
@@ -78,7 +81,7 @@ async def _version(db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_create_retry_idempotency_and_owner_absence(db_session: AsyncSession) -> None:
     owner, report, _draft, version = await _version(db_session)
-    published: list[tuple] = []
+    published: list[tuple[UUID, UUID, UUID, int]] = []
     service = PdfExportServices(
         _sessions(db_session), "cursor-secret", publisher=lambda *x: published.append(x)
     )
@@ -187,7 +190,7 @@ async def test_worker_uses_saved_version_and_duplicate_delivery_is_inert(
     )
     rendered: list[str] = []
 
-    async def render(saved):
+    async def render(saved: SavedVersion) -> bytes:
         rendered.append(saved.validated_snapshot().limitations[0])
         return _pdf()
 
@@ -206,7 +209,7 @@ async def test_worker_uses_saved_version_and_duplicate_delivery_is_inert(
 )
 async def test_worker_sanitizes_render_failures(
     db_session: AsyncSession,
-    code: str,
+    code: PdfFailureCode,
 ) -> None:
     owner, report, _draft, version = await _version(db_session)
     sessions = _sessions(db_session)
@@ -226,7 +229,7 @@ async def test_worker_sanitizes_render_failures(
         generated_pdf_max_bytes=2048,
     )
 
-    async def fail(_saved):
+    async def fail(_saved: SavedVersion) -> bytes:
         raise PdfRenderFailure(code)
 
     assert await execute_pdf(sessions, assets, owner.id, report.id, detail.id, 1, fail, 2048)
@@ -261,7 +264,7 @@ async def test_storage_failure_retry_uses_new_private_attempt_key(
         generated_pdf_max_bytes=2048,
     )
 
-    async def render(_saved):
+    async def render(_saved: SavedVersion) -> bytes:
         return _pdf()
 
     assert await execute_pdf(sessions, assets, owner.id, report.id, detail.id, 1, render, 2048)
@@ -286,7 +289,7 @@ async def test_storage_failure_retry_uses_new_private_attempt_key(
     )
     assert retry.attempt_count == 2
 
-    async def render_changed(_saved):
+    async def render_changed(_saved: SavedVersion) -> bytes:
         return _pdf("second")
 
     assert await execute_pdf(
@@ -306,9 +309,9 @@ async def test_storage_failure_retry_uses_new_private_attempt_key(
 async def test_broker_recovery_and_stale_running_attempt(db_session: AsyncSession) -> None:
     owner, report, _draft, version = await _version(db_session)
     sessions = _sessions(db_session)
-    published: list[tuple] = []
+    published: list[tuple[UUID, UUID, UUID, int]] = []
 
-    def unavailable(*_args):
+    def unavailable(*_args: object) -> None:
         raise RuntimeError("broker secret detail")
 
     service = PdfExportServices(sessions, "cursor-secret", publisher=unavailable)
@@ -346,7 +349,7 @@ async def test_broker_recovery_and_stale_running_attempt(db_session: AsyncSessio
         generated_pdf_max_bytes=2048,
     )
 
-    async def render(_saved):
+    async def render(_saved: SavedVersion) -> bytes:
         return _pdf()
 
     assert not await execute_pdf(sessions, assets, owner.id, report.id, detail.id, 1, render, 2048)
@@ -375,7 +378,7 @@ async def test_late_render_cannot_complete_timed_out_attempt(db_session: AsyncSe
     )
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def slow_render(_saved):
+    async def slow_render(_saved: SavedVersion) -> bytes:
         entered.set()
         await release.wait()
         return _pdf()

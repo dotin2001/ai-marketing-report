@@ -7,6 +7,7 @@ import { ReportApiError } from "@/lib/reports-api";
 vi.mock("@/lib/reports-api", async (original) => ({
   ...await original<typeof import("@/lib/reports-api")>(), getReport: vi.fn(),
 }));
+vi.mock("@/lib/imports-api", async (original) => ({ ...await original<typeof import("@/lib/imports-api")>(), getImportConfiguration: vi.fn().mockResolvedValue(null) }));
 vi.mock("@/lib/sources-api", async (original) => ({
   ...await original<typeof import("@/lib/sources-api")>(),
   getSource: vi.fn(), getSourcePreview: vi.fn(), attachCsv: vi.fn(), attachText: vi.fn(),
@@ -82,7 +83,7 @@ describe("report import page", () => {
     expect(screen.getByText("<script>alert(1)</script>")).toBeInTheDocument();
     expect(document.querySelector("script")).toBeNull();
     expect(screen.getByText("=HYPERLINK(1)")).toBeInTheDocument();
-    expect(screen.getByText("Unvalidated source · Not confirmed")).toBeInTheDocument();
+    expect(screen.getByText("Original CSV · Raw preview is unvalidated")).toBeInTheDocument();
     expect(sourceMock).toHaveBeenCalledWith(reportId, sourceId);
   });
 

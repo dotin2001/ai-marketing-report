@@ -208,7 +208,7 @@ class ImportConfirmationServices:
             warning_ids,
         )
 
-    async def _detail(
+    async def detail(
         self, session: AsyncSession, owner_id: UUID, report_id: UUID, confirmation_id: UUID
     ) -> ConfirmedImportDetail:
         confirmation = await session.scalar(
@@ -346,7 +346,7 @@ class ImportConfirmationServices:
                 command_fingerprint=fingerprint,
             )
             if idempotency.result_id is not None:
-                return await self._detail(session, owner_id, report_id, idempotency.result_id), True
+                return await self.detail(session, owner_id, report_id, idempotency.result_id), True
             captured = await self._capture(session, owner_id, report_id, source_id, command)
         verified = await assets.retrieve_csv(
             owner_id=owner_id, report_id=report_id, source_id=source_id
@@ -399,7 +399,7 @@ class ImportConfirmationServices:
                 command_fingerprint=fingerprint,
             )
             if idempotency.result_id is not None:
-                return await self._detail(session, owner_id, report_id, idempotency.result_id), True
+                return await self.detail(session, owner_id, report_id, idempotency.result_id), True
             report = await session.scalar(
                 select(Report)
                 .where(Report.id == report_id, Report.owner_id == owner_id)
@@ -454,6 +454,10 @@ class ImportConfirmationServices:
                 confirmation_id=confirmation.id,
                 rows=rows,
             )
+            # Metric authorization reads the current-dataset pointer through SQL.
+            # Production sessions disable autoflush; publish the pointer within
+            # this same transaction before that query, without committing it.
+            await session.flush()
             await ensure_current_metrics(
                 session, owner_id=owner_id, report_id=report_id, dataset_id=dataset.id
             )
@@ -464,7 +468,7 @@ class ImportConfirmationServices:
                 result_id=confirmation.id,
                 success_status=200,
             )
-            return await self._detail(
+            return await self.detail(
                 session, owner_id, report_id, confirmation.id
             ), existing is not None
 

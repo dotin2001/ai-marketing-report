@@ -1,13 +1,21 @@
 from datetime import date
+from typing import TypedDict
+from uuid import UUID
 
-from app.processing.csv_import import canonical_data_identity, process_csv, validate_csv
+from app.processing.csv_import import (
+    CanonicalRowCandidate,
+    Issue,
+    canonical_data_identity,
+    process_csv,
+    validate_csv,
+)
 from app.processing.source_envelope import parse_csv
 
 START = date(2026, 1, 1)
 END = date(2026, 1, 31)
 
 
-def review(content: bytes, mappings: list[tuple[int, str]]) -> list[object]:
+def review(content: bytes, mappings: list[tuple[int, str]]) -> list[Issue]:
     envelope = parse_csv(content, max_bytes=100_000, max_records=1000)
     return validate_csv(envelope, mappings, date_format=None, period_start=START, period_end=END)
 
@@ -116,7 +124,7 @@ def test_canonical_identity_changes_with_semantic_input() -> None:
     rows = process_csv(
         envelope, mappings, date_format=None, period_start=START, period_end=END
     ).rows
-    args = dict(
+    args: IdentityArguments = dict(
         source_id=uuid4(),
         source_checksum=b"s" * 32,
         configuration_id=uuid4(),
@@ -130,7 +138,7 @@ def test_canonical_identity_changes_with_semantic_input() -> None:
         rows=rows,
     )
     assert canonical_data_identity(**args) == canonical_data_identity(**args)
-    for changed in (
+    changes: tuple[IdentityArguments, ...] = (
         {"source_checksum": b"x" * 32},
         {"revision": 2},
         {"normalization_policy_version": "normalize-v2"},
@@ -138,5 +146,22 @@ def test_canonical_identity_changes_with_semantic_input() -> None:
         {"period_revision": 2},
         {"mappings": [*mappings[:-1], (3, "clicks")]},
         {"rows": (*rows, rows[0])},
-    ):
-        assert canonical_data_identity(**(args | changed)) != canonical_data_identity(**args)
+    )
+    for changed in changes:
+        updated = args.copy()
+        updated.update(changed)
+        assert canonical_data_identity(**updated) != canonical_data_identity(**args)
+
+
+class IdentityArguments(TypedDict, total=False):
+    source_id: UUID
+    source_checksum: bytes
+    configuration_id: UUID
+    revision: int
+    normalization_policy_version: str
+    date_format: str | None
+    period_start: date
+    period_end: date
+    period_revision: int
+    mappings: list[tuple[int, str]]
+    rows: tuple[CanonicalRowCandidate, ...]

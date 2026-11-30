@@ -145,7 +145,8 @@ async def test_service_creation_recovery_retry_and_owner_scope(
             )
             == 2
         )
-        assert (await session.get(AnalysisJob, detail.id)).state == "queued"
+        queued = await session.get(AnalysisJob, detail.id)
+        assert queued is not None and queued.state == "queued"
     for ordinal in (2, 3):
         async with sessions() as session:
             assert await claim_analysis_job(

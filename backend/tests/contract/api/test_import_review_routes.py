@@ -44,6 +44,7 @@ class FakeReview:
         self.issue_id = uuid4()
         self.revision = 0
         self.too_large = False
+        self.saved: ImportConfigurationDetail | None = None
 
     def authorize(self, owner_id: UUID, report_id: UUID, source_id: UUID) -> None:
         if (owner_id, report_id, source_id) != (self.owner_id, self.report_id, self.source_id):
@@ -71,7 +72,7 @@ class FakeReview:
                 ]
             )
         self.revision += 1
-        return ImportConfigurationDetail(
+        self.saved = ImportConfigurationDetail(
             id=self.configuration_id,
             report_id=report_id,
             source_id=source_id,
@@ -80,6 +81,14 @@ class FakeReview:
             date_format=command.date_format,
             mappings=command.mappings,
         )
+
+        return self.saved
+
+    async def get_configuration(
+        self, owner_id: UUID, report_id: UUID, source_id: UUID
+    ) -> ImportConfigurationDetail | None:
+        self.authorize(owner_id, report_id, source_id)
+        return self.saved
 
     async def validate(
         self,
@@ -141,10 +150,20 @@ def test_import_review_routes_safe_contract_and_openapi(settings: Settings) -> N
         "mappings": [{"source_column_ordinal": 3, "canonical_field": "clicks"}],
     }
     with TestClient(app) as client:
+        initial = client.get(base + "/import-configuration")
+        assert initial.status_code == 200 and initial.json() == {"data": None}
         created = client.put(base + "/import-configuration", json=mapping)
         assert created.status_code == 200
         assert created.json()["data"]["revision"] == 1
         assert created.json()["data"]["confirmed"] is False
+        assert created.json()["data"]["confirmed_import"] is None
+        assert client.get(base + "/import-configuration").json() == created.json()
+        assert (
+            client.put(
+                base + "/import-configuration", json={**mapping, "owner_id": str(owner)}
+            ).status_code
+            == 422
+        )
         validation = client.post(
             base + "/import-configuration/validate", json={"expected_revision": 1}
         )
@@ -153,6 +172,8 @@ def test_import_review_routes_safe_contract_and_openapi(settings: Settings) -> N
         assert alias.status_code == 200
         assert alias.json() == validation.json()
         assert validation.json()["data"]["confirmation_blocked"] is True
+        assert validation.json()["data"]["normalized_preview"] is None
+        assert validation.json()["data"]["preview_identity"] is None
         assert validation.json()["data"]["issues"][0]["source_record_index"] == 2
         assert validation.json()["data"]["total_records"] == 2
         fake.too_large = True
@@ -193,9 +214,27 @@ def test_import_review_routes_safe_contract_and_openapi(settings: Settings) -> N
         )
         assert absent.status_code == foreign.status_code == 404
         assert absent.json()["error"]["code"] == foreign.json()["error"]["code"]
+        for report_id, source_id in [(uuid4(), source), (report, uuid4())]:
+            denied = client.get(
+                f"/api/v1/reports/{report_id}/sources/{source_id}/import-configuration"
+            )
+            assert denied.status_code == 404
+            assert denied.json()["error"]["code"] == "resource_not_found"
+        app.dependency_overrides.pop(get_authenticated_principal)
+        assert client.get(base + "/import-configuration").status_code == 401
         paths = client.get("/openapi.json").json()["paths"]
         configuration_path = "/api/v1/reports/{report_id}/sources/{source_id}/import-configuration"
         assert "put" in paths[configuration_path]
+        assert "get" in paths[configuration_path]
+        schema = client.get("/openapi.json").json()["components"]["schemas"]
+        nullable = schema["ImportConfigurationReadEnvelope"]["properties"]["data"]["anyOf"]
+        assert {"type": "null"} in nullable
+        assert "confirmed_import" in schema["ImportConfigurationDetail"]["properties"]
+        assert "normalized_preview" in schema["ImportValidationDetail"]["properties"]
+        assert (
+            schema["NormalizedPreviewRow"]["properties"]["values"]["additionalProperties"]["type"]
+            == "string"
+        )
         validation_path = (
             "/api/v1/reports/{report_id}/sources/{source_id}/import-configuration/validate"
         )

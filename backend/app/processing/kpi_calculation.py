@@ -31,14 +31,29 @@ def metric_order_key(
 
 
 class CanonicalInput(Protocol):
-    source_record_index: int
-    row_date: date
-    campaign_name: str
-    currency: str
-    impressions: int | None
-    clicks: int | None
-    spend: Decimal | None
-    leads: int | None
+    @property
+    def source_record_index(self) -> int: ...
+
+    @property
+    def row_date(self) -> date: ...
+
+    @property
+    def campaign_name(self) -> str: ...
+
+    @property
+    def currency(self) -> str: ...
+
+    @property
+    def impressions(self) -> int | None: ...
+
+    @property
+    def clicks(self) -> int | None: ...
+
+    @property
+    def spend(self) -> Decimal | None: ...
+
+    @property
+    def leads(self) -> int | None: ...
 
 
 @dataclass(frozen=True, slots=True)

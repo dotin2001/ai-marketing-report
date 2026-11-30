@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Literal, cast
 from uuid import UUID
 
@@ -13,11 +14,13 @@ from app.api.source_schemas import (
     ImportConfigurationDetail,
     ImportConfigurationRequest,
     ImportValidationDetail,
+    NormalizedPreview,
     ValidateImportRequest,
     ValidationIssue,
 )
 from app.core.config import Settings
 from app.db.models import (
+    CanonicalDataset,
     ImportColumnMapping,
     ImportConfigurationRevision,
     ImportValidation,
@@ -34,7 +37,9 @@ from app.db.repositories import (
 )
 from app.db.session import transaction
 from app.domain.assets import AssetServices, ResourceNotFound
-from app.processing.csv_import import validate_csv
+from app.domain.import_confirmation import ImportConfirmationServices, StaleImportInput
+from app.processing.csv_import import canonical_data_identity, process_csv
+from app.processing.normalized_preview import normalized_preview
 from app.processing.source_envelope import parse_csv
 
 
@@ -87,6 +92,88 @@ class ImportReviewServices:
     def __init__(self, sessions: async_sessionmaker[AsyncSession], settings: Settings) -> None:
         self.sessions = sessions
         self.settings = settings
+
+    async def get_configuration(
+        self, owner_id: UUID, report_id: UUID, source_id: UUID
+    ) -> ImportConfigurationDetail | None:
+        async with transaction(self.sessions) as session:
+            # Serialize this multi-query projection with source/configuration/period writes.
+            report, checksum = await self._current(
+                session, owner_id, report_id, source_id, lock=True
+            )
+            config = await get_import_configuration(
+                session, owner_id=owner_id, report_id=report_id, source_id=source_id
+            )
+            if config is None:
+                return None
+            revision = await session.scalar(
+                select(ImportConfigurationRevision).where(
+                    ImportConfigurationRevision.configuration_id == config.id,
+                    ImportConfigurationRevision.revision == config.current_revision,
+                    ImportConfigurationRevision.owner_id == owner_id,
+                    ImportConfigurationRevision.report_id == report_id,
+                )
+            )
+            if revision is None:
+                raise ResourceNotFound
+            mappings = list(
+                await session.scalars(
+                    select(ImportColumnMapping)
+                    .where(
+                        ImportColumnMapping.configuration_id == config.id,
+                        ImportColumnMapping.revision == config.current_revision,
+                        ImportColumnMapping.owner_id == owner_id,
+                        ImportColumnMapping.report_id == report_id,
+                    )
+                    .order_by(ImportColumnMapping.source_column_ordinal)
+                )
+            )
+            detail = ImportConfigurationDetail(
+                id=config.id,
+                report_id=report_id,
+                source_id=source_id,
+                revision=config.current_revision,
+                normalization_policy_version=revision.normalization_policy_version,
+                date_format=revision.date_format,
+                mappings=[
+                    ColumnMapping.model_validate(
+                        {
+                            "source_column_ordinal": row.source_column_ordinal,
+                            "canonical_field": row.canonical_field,
+                        }
+                    )
+                    for row in mappings
+                ],
+            )
+            dataset = await session.scalar(
+                select(CanonicalDataset).where(
+                    CanonicalDataset.id == report.current_dataset_id,
+                    CanonicalDataset.report_id == report_id,
+                    CanonicalDataset.owner_id == owner_id,
+                )
+            )
+            if dataset is not None:
+                try:
+                    confirmed = await ImportConfirmationServices(
+                        self.sessions, self.settings
+                    ).detail(session, owner_id, report_id, dataset.confirmation_id)
+                except StaleImportInput:
+                    confirmed = None
+                if confirmed is not None and (
+                    confirmed.source_id == source_id
+                    and confirmed.configuration_id == config.id
+                    and confirmed.revision == config.current_revision
+                    and confirmed.source_checksum_sha256 == checksum.hex()
+                    and confirmed.normalization_policy_version
+                    == revision.normalization_policy_version
+                    and confirmed.period_start == report.period_start
+                    and confirmed.period_end == report.period_end
+                    and confirmed.period_revision == report.period_revision
+                    and confirmed.dataset_id == dataset.id
+                    and confirmed.canonical_data_identity == dataset.canonical_data_identity.hex()
+                ):
+                    detail.confirmed_import = confirmed
+            return detail
 
     async def _current(
         self,
@@ -240,7 +327,7 @@ class ImportReviewServices:
             max_bytes=self.settings.source_csv_max_bytes,
             max_records=self.settings.source_csv_max_records,
         )
-        issues = validate_csv(
+        processed = process_csv(
             envelope,
             mappings,
             date_format=date_format,
@@ -292,7 +379,7 @@ class ImportReviewServices:
                     period_end=captured[1],
                     period_revision=captured[2],
                     total_records=len(envelope.records),
-                    issues=[item.as_dict() for item in issues],
+                    issues=[item.as_dict() for item in processed.issues],
                 )
             loaded = await get_import_validation(
                 session, owner_id=owner_id, report_id=report_id, validation_id=existing.id
@@ -333,6 +420,30 @@ class ImportReviewServices:
                     for item in persisted_issues
                 ],
             )
+            if result.error_count == 0:
+                detail.preview_identity = canonical_data_identity(
+                    source_id=source_id,
+                    source_checksum=checksum,
+                    configuration_id=config_id,
+                    revision=result.revision,
+                    normalization_policy_version=policy,
+                    date_format=date_format,
+                    period_start=captured[0],
+                    period_end=captured[1],
+                    period_revision=captured[2],
+                    mappings=mappings,
+                    rows=processed.rows,
+                ).hex()
+                try:
+                    preview = normalized_preview(
+                        processed.rows,
+                        max_rows=self.settings.source_preview_max_rows,
+                        max_cell_chars=self.settings.source_preview_max_cell_chars,
+                        max_response_bytes=self.settings.source_preview_max_response_bytes,
+                    )
+                except ValueError as exc:
+                    raise ReviewResponseTooLarge from exc
+                detail.normalized_preview = NormalizedPreview.model_validate(asdict(preview))
         # A large issue set must fail explicitly, never silently omit blocking issues.
         if len(detail.model_dump_json().encode()) > self.settings.source_csv_max_bytes:
             raise ReviewResponseTooLarge

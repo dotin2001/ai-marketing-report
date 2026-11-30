@@ -21,6 +21,7 @@ from app.api.source_schemas import (
     ConfirmedImportEnvelope,
     ConfirmImportRequest,
     ImportConfigurationEnvelope,
+    ImportConfigurationReadEnvelope,
     ImportConfigurationRequest,
     ImportValidationEnvelope,
     PasteSourceRequest,
@@ -218,6 +219,25 @@ async def get_preview(
             data=await service.preview(principal.id, report_id, source_id, assets)
         )
     except (ResourceNotFound, SourceEnvelopeError, StorageError) as exc:
+        raise mapped(exc) from None
+
+
+@router.get(
+    "/{source_id}/import-configuration",
+    response_model=ImportConfigurationReadEnvelope,
+    responses=errors,
+)
+async def get_import_configuration(
+    report_id: UUID,
+    source_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
+    service: Annotated[ImportReviewServices, Depends(review_services)],
+) -> ImportConfigurationReadEnvelope:
+    try:
+        return ImportConfigurationReadEnvelope(
+            data=await service.get_configuration(principal.id, report_id, source_id)
+        )
+    except ResourceNotFound as exc:
         raise mapped(exc) from None
 
 

@@ -12,6 +12,7 @@ from app.api.dataset_schemas import (
     AvailableMetric,
     CanonicalRowDetail,
     DatasetDetail,
+    MetricDetail,
     UnavailableMetric,
 )
 from app.api.datasets import services
@@ -56,7 +57,9 @@ class FakeDatasetReads:
             metric_result_set_id=uuid4(),
         )
 
-    async def rows(self, owner: UUID, report: UUID, dataset: UUID, offset: int, limit: int):
+    async def rows(
+        self, owner: UUID, report: UUID, dataset: UUID, offset: int, limit: int
+    ) -> tuple[list[CanonicalRowDetail], int | None, int]:
         self.check(owner, report, dataset)
         rows = [
             CanonicalRowDetail(
@@ -83,7 +86,7 @@ class FakeDatasetReads:
         scope: str | None,
         campaign_name: str | None,
         currency: str | None,
-    ):
+    ) -> tuple[list[MetricDetail], UUID]:
         self.check(owner, report, dataset)
         common = dict(
             id=uuid4(),

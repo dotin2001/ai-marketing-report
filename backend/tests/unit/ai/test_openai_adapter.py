@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -89,7 +90,9 @@ def test_pinned_sdk_accepts_wire_schema() -> None:
     schema = type_to_text_format_param(WireOutput)
     assert schema["type"] == "json_schema"
     assert schema["strict"] is True
-    assert set(schema["schema"]["required"]) == {
+    body = schema["schema"]
+    assert isinstance(body, dict) and isinstance(body["required"], list)
+    assert set(body["required"]) == {
         "summary",
         "findings",
         "anomalies",
@@ -101,11 +104,12 @@ def test_pinned_sdk_accepts_wire_schema() -> None:
 def test_wire_conversion_requires_sections_and_rejects_extra_or_bad_data() -> None:
     converted = convert_wire(WireOutput.model_validate(wire_payload()))
     assert len(converted.summary) == 1 and converted.data_gaps == []
-    for mutation in (
+    mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
         lambda payload: payload.pop("findings"),
         lambda payload: payload.update(extra=[]),
         lambda payload: payload["summary"][0].update(extra="untrusted"),
-    ):
+    )
+    for mutation in mutations:
         payload = wire_payload()
         mutation(payload)
         with pytest.raises(ValidationError):

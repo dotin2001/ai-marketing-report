@@ -33,6 +33,10 @@ const messages: Record<string, string> = {
   idempotency_conflict: "This submission key was used for another input. Select or enter a new input.",
   invalid_cursor: "The report list changed. Start from the first page.",
   storage_unavailable: "The source service is temporarily unavailable. Try again.",
+  revision_conflict: "The saved mapping changed. Read the current mapping before saving again.",
+  stale_input: "The reviewed input changed. Reload and validate the current mapping.",
+  warning_acknowledgement_required: "Acknowledge every warning from the current validation.",
+  validation_response_too_large: "The validation evidence is too large. Correct or reduce the source input.",
   request_failed: "The request could not be completed. Try again.",
 };
 

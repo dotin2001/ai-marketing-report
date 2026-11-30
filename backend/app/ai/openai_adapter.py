@@ -25,7 +25,8 @@ class ResponsesClient(Protocol):
 
 
 class OpenAIClient(Protocol):
-    responses: ResponsesClient
+    @property
+    def responses(self) -> ResponsesClient: ...
 
 
 def _has_refusal(response: Any) -> bool:

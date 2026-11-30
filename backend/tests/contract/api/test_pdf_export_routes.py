@@ -84,7 +84,9 @@ class FakeExports:
             }
         )
 
-    async def create(self, owner: UUID, report: UUID, version: UUID, command: object, key: str):
+    async def create(
+        self, owner: UUID, report: UUID, version: UUID, command: object, key: str
+    ) -> tuple[PdfExportDetail, bool]:
         self._check(report, version)
         if key == "conflict":
             raise IdempotencyConflict
@@ -93,7 +95,9 @@ class FakeExports:
         self.calls += 1
         return self.model(), self.calls > 1
 
-    async def list(self, owner: UUID, report: UUID, version: UUID, limit: int, cursor: str | None):
+    async def list(
+        self, owner: UUID, report: UUID, version: UUID, limit: int, cursor: str | None
+    ) -> tuple[list[PdfExportSummary], Page]:
         self._check(report, version)
         if cursor:
             raise InvalidCursor
@@ -101,7 +105,9 @@ class FakeExports:
             PdfExportSummary.model_validate(self.model().model_dump(exclude={"attempts", "file"}))
         ], Page(limit=limit, has_more=False, next_cursor=None)
 
-    async def detail(self, owner: UUID, report: UUID, version: UUID, export: UUID):
+    async def detail(
+        self, owner: UUID, report: UUID, version: UUID, export: UUID
+    ) -> PdfExportDetail:
         self._check(report, version)
         if export != self.export_id:
             raise ResourceNotFound
@@ -109,7 +115,7 @@ class FakeExports:
 
     async def retry(
         self, owner: UUID, report: UUID, version: UUID, export: UUID, command: object, key: str
-    ):
+    ) -> tuple[PdfExportDetail, bool]:
         await self.detail(owner, report, version, export)
         if key == "stale":
             raise ConcurrencyConflict

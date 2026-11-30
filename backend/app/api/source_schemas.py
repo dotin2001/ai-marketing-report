@@ -80,10 +80,15 @@ class ImportConfigurationDetail(StrictModel):
     date_format: str | None
     mappings: list[ColumnMapping]
     confirmed: Literal[False] = False
+    confirmed_import: ConfirmedImportDetail | None = None
 
 
 class ImportConfigurationEnvelope(StrictModel):
     data: ImportConfigurationDetail
+
+
+class ImportConfigurationReadEnvelope(StrictModel):
+    data: ImportConfigurationDetail | None
 
 
 class ValidateImportRequest(StrictModel):
@@ -99,6 +104,19 @@ class ValidationIssue(StrictModel):
     source_column_ordinal: int | None
     source_record_index: int | None
     related_record_index: int | None
+
+
+class NormalizedPreviewRow(StrictModel):
+    source_record_index: int = Field(ge=1)
+    values: dict[str, StrictStr]
+    truncated_fields: list[str]
+
+
+class NormalizedPreview(StrictModel):
+    rows: list[NormalizedPreviewRow]
+    total_records: int = Field(ge=0)
+    returned_records: int = Field(ge=0)
+    truncated: bool
 
 
 class ImportValidationDetail(StrictModel):
@@ -121,6 +139,7 @@ class ImportValidationDetail(StrictModel):
     confirmation_blocked: bool
     confirmed: Literal[False] = False
     preview_identity: str | None = None
+    normalized_preview: NormalizedPreview | None = None
     issues: list[ValidationIssue]
 
 

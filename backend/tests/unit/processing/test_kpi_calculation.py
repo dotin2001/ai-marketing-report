@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from app.domain.datasets import CanonicalRowInput
 from app.processing.kpi_calculation import (
+    CalculatedMetric,
     ComparableResult,
     calculate_kpis,
     campaign_identity,
@@ -18,14 +19,21 @@ END = date(2026, 1, 7)
 
 
 def row(
-    index: int, *, campaign: str = "A", currency: str = "USD", **measures: object
+    index: int,
+    *,
+    campaign: str = "A",
+    currency: str = "USD",
+    impressions: int | None = None,
+    clicks: int | None = None,
+    spend: Decimal | None = None,
+    leads: int | None = None,
 ) -> CanonicalRowInput:
-    return CanonicalRowInput(index, START, campaign, currency, **measures)
+    return CanonicalRowInput(index, START, campaign, currency, impressions, clicks, spend, leads)
 
 
 def metric(
     rows: list[CanonicalRowInput], name: str, *, scope: str = "report", currency: str | None = None
-):
+) -> CalculatedMetric:
     return next(
         item
         for item in calculate_kpis(rows, period_start=START, period_end=END)
@@ -180,18 +188,22 @@ def test_comparison_rejects_each_incompatible_contract_attribute() -> None:
         period_end=date(2026, 1, 14),
         value="20",
     )
-    changes = {
-        "boundary_policy": "exclusive",
-        "definition": "other",
-        "calculation_version": "kpi-v2",
-        "mapping_revision": 2,
-        "normalization_policy_version": "normalize-v2",
-        "scope": "campaign",
-        "group_identity": campaign_identity("A"),
-        "currency": "USD",
-    }
-    for attribute, changed in changes.items():
-        result = compare_periods(baseline, replace(other, **{attribute: changed}))
+    changes = [
+        ("boundary_policy", replace(other, boundary_policy="exclusive")),
+        ("definition", replace(other, definition="other")),
+        ("calculation_version", replace(other, calculation_version="kpi-v2")),
+        ("mapping_revision", replace(other, mapping_revision=2)),
+        (
+            "normalization_policy_version",
+            replace(other, normalization_policy_version="normalize-v2"),
+        ),
+        ("scope", replace(other, scope="campaign")),
+        ("group_identity", replace(other, group_identity=campaign_identity("A"))),
+        ("currency", replace(other, currency="USD")),
+    ]
+    for attribute, changed in changes:
+        result = compare_periods(baseline, changed)
         assert result["availability"] == "unavailable"
+        assert isinstance(result["details"], list)
         assert attribute in result["details"]
         assert "value" not in result

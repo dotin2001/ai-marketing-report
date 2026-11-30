@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ClipboardPaste, RotateCcw, Upload } from "lucide-react";
 
 import { ReportApiError, getReport, type ReportDetail } from "@/lib/reports-api";
 import { attachCsv, attachText, getSource, getSourcePreview, type SourceDetail, type SourcePreview, type UploadUpdate } from "@/lib/sources-api";
 import { csvSelectionError, formatBytes, sourceLimits, textSelectionError, utf8Bytes } from "@/lib/source-limits";
+
+import { ImportReview } from "./import-review";
 
 type ReportState = "loading" | "ready" | "auth" | "missing" | "error";
 type SourceState = "idle" | "loading" | "error";
@@ -32,18 +34,18 @@ function SourceReview({ source, preview, previewState, onRetry }: {
     <section className="mt-10 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="source-heading">
       <p className="text-xs font-bold uppercase tracking-[0.15em] text-emerald-800">Attached source</p>
       <h2 id="source-heading" className="mt-2 break-words text-xl font-semibold text-neutral-950">{source.source_type === "csv" ? source.display_filename ?? "CSV source" : "Pasted content"}</h2>
-      <p className="mt-2 text-sm text-neutral-700">Unvalidated source · Not confirmed</p>
+      <p className="mt-2 text-sm text-neutral-700">{source.source_type === "csv" ? "Original CSV · Raw preview is unvalidated" : "Unvalidated source · Not confirmed"}</p>
       <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="font-semibold text-neutral-700">Type</dt><dd className="text-neutral-900">{source.source_type === "csv" ? "CSV" : "Pasted text"}</dd></div>
         <div><dt className="font-semibold text-neutral-700">Size</dt><dd className="text-neutral-900">{formatBytes(source.byte_size)}</dd></div>
       </dl>
-      <p className="mt-5 text-sm text-neutral-600">Mapping and confirmation follow in a later step. Attachment has not calculated metrics or started analysis.</p>
+      <p className="mt-5 text-sm text-neutral-600">{source.source_type === "csv" ? "Review CSV mapping and normalized data below before confirming." : "Pasted content remains unvalidated claims."} Attachment has not calculated metrics or started analysis.</p>
       {previewState === "loading" && <p role="status" aria-live="polite" className="mt-6 text-sm text-neutral-700">Loading bounded preview…</p>}
       {previewState === "error" && <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950"><p>Preview could not be loaded. The source remains attached.</p><button type="button" onClick={onRetry} className={`mt-3 underline ${focusClass}`}>Retry preview</button></div>}
       {previewState === "ready" && preview && (
         <div className="mt-7 border-t border-neutral-200 pt-6">
           <h3 className="text-lg font-semibold text-neutral-950">Source preview</h3>
-          <p className="mt-1 text-sm text-neutral-600">Unvalidated, unconfirmed source data. {preview.truncated ? "Only a bounded sample is shown." : "The returned preview is not truncated."}</p>
+          <p className="mt-1 text-sm text-neutral-600">{preview.source_type === "csv" ? "Original values before normalization. Confirmation status appears in the review panel." : "Unvalidated, unconfirmed source data."} {preview.truncated ? "Only a bounded sample is shown." : "The returned preview is not truncated."}</p>
           {preview.source_type === "csv" ? (
             <>
               <p className="mt-3 text-sm text-neutral-700">{preview.total_records ?? 0} source records · {preview.rows?.length ?? 0} preview rows</p>
@@ -81,6 +83,8 @@ export function ImportPage({ reportId }: { reportId: string }) {
   const activeSourceId = useRef<string | null>(null);
   const inFlight = useRef(false);
   const mounted = useRef(true);
+  const currentReportId = useRef(reportId);
+  useLayoutEffect(() => { currentReportId.current = reportId; }, [reportId]);
   const alertRef = useRef<HTMLDivElement>(null);
   const focusAlert = useRef(false);
 
@@ -92,9 +96,9 @@ export function ImportPage({ reportId }: { reportId: string }) {
     setPreviewState("loading");
     try {
       const result = await getSourcePreview(reportId, sourceId);
-      if (mounted.current) { setPreview(result); setPreviewState("ready"); }
+      if (mounted.current && currentReportId.current === reportId && activeSourceId.current === sourceId) { setPreview(result); setPreviewState("ready"); }
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || currentReportId.current !== reportId || activeSourceId.current !== sourceId) return;
       if (error instanceof ReportApiError && error.status === 401) { setSource(null); setReportState("auth"); }
       else setPreviewState("error");
     }
@@ -105,12 +109,12 @@ export function ImportPage({ reportId }: { reportId: string }) {
     setSourceState("loading");
     try {
       const detail = await getSource(reportId, sourceId);
-      if (!mounted.current) return;
+      if (!mounted.current || currentReportId.current !== reportId || activeSourceId.current !== sourceId) return;
       setSource(detail);
       setSourceState("idle");
       void loadPreview(detail.id);
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || currentReportId.current !== reportId || activeSourceId.current !== sourceId) return;
       if (error instanceof ReportApiError && error.status === 401) { setReportState("auth"); setSource(null); }
       else { setSourceState("error"); if (error instanceof ReportApiError && error.status === 404) setSource(null); }
     }
@@ -120,12 +124,13 @@ export function ImportPage({ reportId }: { reportId: string }) {
     setReportState("loading");
     try {
       const detail = await getReport(reportId);
-      if (!mounted.current) return;
+      if (!mounted.current || currentReportId.current !== reportId) return;
       setReport(detail);
       setReportState("ready");
       if (detail.current_source_id) void loadSource(detail.current_source_id);
+      else { activeSourceId.current = null; setSource(null); setPreview(null); setPreviewState("idle"); }
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || currentReportId.current !== reportId) return;
       setReport(null); setSource(null);
       setReportState(error instanceof ReportApiError && error.status === 401 ? "auth" :
         error instanceof ReportApiError && error.status === 404 ? "missing" : "error");
@@ -170,17 +175,29 @@ export function ImportPage({ reportId }: { reportId: string }) {
     try {
       const accepted = mode === "csv"
         ? await attachCsv(reportId, file!, key, (update) => {
-            if (!mounted.current) return;
+            if (!mounted.current || currentReportId.current !== reportId) return;
             setUpload(update); setSubmitState(update.kind === "processing" ? "processing" : "uploading");
           })
         : await attachText(reportId, content, key);
-      if (!mounted.current) return;
+      if (!mounted.current || currentReportId.current !== reportId) return;
+      setReport((current) => current ? { ...current, current_source_id: accepted.id } : current);
       setSource(accepted); setPreview(null); setPreviewState("idle"); setSubmitState("accepted");
       void loadSource(accepted.id);
     } catch (error) {
-      if (mounted.current) showFailure(error, key);
+      if (mounted.current && currentReportId.current === reportId) showFailure(error, key);
     } finally { inFlight.current = false; }
   }
+
+  const refreshForReview = async () => {
+    const detail = await getReport(reportId);
+    if (!mounted.current || currentReportId.current !== reportId) return detail;
+    setReport(detail);
+    if (detail.current_source_id !== activeSourceId.current) {
+      setSource(null); setPreview(null); setPreviewState("idle");
+      if (detail.current_source_id) void loadSource(detail.current_source_id);
+    }
+    return detail;
+  };
 
   if (reportState !== "ready" || !report) return (
     <div className="mx-auto max-w-5xl px-5 py-10 sm:px-8">
@@ -206,6 +223,7 @@ export function ImportPage({ reportId }: { reportId: string }) {
       {sourceState === "loading" && <p role="status" className="mt-8 text-sm text-neutral-700">Loading current source…</p>}
       {sourceState === "error" && <div role="alert" className="mt-8 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950"><p>Source detail could not be loaded.</p><button type="button" onClick={() => activeSourceId.current && void loadSource(activeSourceId.current)} className={`mt-2 underline ${focusClass}`}>Retry source</button></div>}
       {source && <SourceReview source={source} preview={preview} previewState={previewState} onRetry={() => void loadPreview(source.id)} />}
+      {source?.source_type === "csv" && preview?.source_type === "csv" && previewState === "ready" && <ImportReview key={`${reportId}/${source.id}`} report={report} source={source} preview={preview} refreshReport={refreshForReview} />}
       <section className="mt-10 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="attach-heading">
         <h2 id="attach-heading" className="text-xl font-semibold text-neutral-950">Attach source data</h2>
         <div className="mt-5 flex flex-wrap gap-3" role="group" aria-label="Source type">

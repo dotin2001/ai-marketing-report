@@ -24,6 +24,7 @@ from app.api.source_schemas import (
 )
 from app.core.config import Settings
 from app.db.models import (
+    AnalysisJob,
     CanonicalDataset,
     CanonicalRow,
     ConfirmedImport,
@@ -31,7 +32,9 @@ from app.db.models import (
     ImportColumnMapping,
     MetricResult,
     MetricResultSet,
+    PdfExport,
     Report,
+    ReportVersion,
 )
 from app.db.repositories import ConcurrencyConflict, IdempotencyConflict
 from app.db.testing import validate_test_database
@@ -43,7 +46,7 @@ from app.domain.import_confirmation import (
     StaleImportInput,
     WarningAcknowledgementRequired,
 )
-from app.domain.import_review import ImportReviewServices
+from app.domain.import_review import ImportReviewServices, ReviewResponseTooLarge
 from app.domain.metrics import ensure_current_metrics
 from app.domain.sources import SourceServices
 from app.storage.coordinator import StorageCoordinator
@@ -80,7 +83,10 @@ async def prepare_import(
         await db_session.commit()
     assert db_session.bind is not None
     sessions = async_sessionmaker(
-        db_session.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        db_session.bind,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="create_savepoint",
     )
     coordinator = StorageCoordinator(FakeObjectStorage())
     keys = TrustedKeyBuilder(environment="test", bucket=settings.s3_bucket)
@@ -158,6 +164,24 @@ async def test_confirmation_commits_exact_rows_currency_and_replay(
         "duplicate_row",
         "mixed_currency",
     ]
+    assert prepared.validation.preview_identity is not None
+    preview = prepared.validation.normalized_preview
+    assert preview is not None
+    assert [row.source_record_index for row in preview.rows] == [1, 2, 3]
+    assert preview.rows[0].values["campaign_name"] == "A"
+    assert preview.rows[0].values["currency"] == "USD"
+    assert preview.rows[0].values["spend"] == "0.10"
+    assert "impressions" not in preview.rows[0].values
+    reread = await prepared.review.validate(
+        prepared.owner_id,
+        prepared.report_id,
+        prepared.source_id,
+        ValidateImportRequest(expected_revision=1),
+        prepared.assets,
+    )
+    assert reread == prepared.validation
+    assert await db_session.scalar(select(func.count()).select_from(ConfirmedImport)) == 0
+    assert await db_session.scalar(select(func.count()).select_from(CanonicalDataset)) == 0
     detail, replayed = await prepared.confirm.confirm(
         prepared.owner_id,
         prepared.report_id,
@@ -167,6 +191,11 @@ async def test_confirmation_commits_exact_rows_currency_and_replay(
         prepared.assets,
     )
     assert replayed is False
+    assert detail.canonical_data_identity == prepared.validation.preview_identity
+    saved = await prepared.review.get_configuration(
+        prepared.owner_id, prepared.report_id, prepared.source_id
+    )
+    assert saved is not None and saved.confirmed_import == detail
     assert detail.row_count == 3
     assert detail.accepted_row_count == 3 and detail.rejected_row_count == 0
     assert detail.metric_result_set_id is not None
@@ -227,7 +256,8 @@ async def test_confirmation_commits_exact_rows_currency_and_replay(
     assert await db_session.scalar(select(func.count()).select_from(ConfirmedImport)) == 1
     assert await db_session.scalar(select(func.count()).select_from(CanonicalDataset)) == 1
     assert await db_session.scalar(select(func.count()).select_from(MetricResultSet)) == 1
-    assert await db_session.scalar(select(func.count()).select_from(MetricResult)) > 0
+    metric_count = await db_session.scalar(select(func.count()).select_from(MetricResult))
+    assert metric_count is not None and metric_count > 0
     assert (
         await db_session.scalar(
             select(func.count())
@@ -429,7 +459,9 @@ async def test_atomic_rollback_and_owner_scope(
     async def fail_commit(*args: object, **kwargs: object) -> None:
         raise RuntimeError("simulated database failure")
 
-    original = module.commit_confirmed_dataset
+    from app.domain.datasets import commit_confirmed_dataset
+
+    original = commit_confirmed_dataset
     monkeypatch.setattr(module, "commit_confirmed_dataset", fail_commit)
     with pytest.raises(RuntimeError, match="simulated"):
         await prepared.confirm.confirm(
@@ -467,7 +499,7 @@ async def test_metric_failure_rolls_back_confirmation(
     )
     import app.domain.import_confirmation as module
 
-    original = module.ensure_current_metrics
+    original = ensure_current_metrics
 
     async def fail_metrics(*args: object, **kwargs: object) -> None:
         raise RuntimeError("simulated metric failure")
@@ -564,3 +596,162 @@ async def test_concurrent_same_key_creates_one_confirmation(
         async with admin.begin() as connection:
             await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         await admin.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["period", "configuration", "source"])
+async def test_read_confirmation_is_current_only(
+    db_session: AsyncSession, settings: Settings, change: str
+) -> None:
+    prepared = await prepare_import(
+        db_session, settings, b"date,campaign,currency,clicks,spend\n2026-01-01,A,USD,1,0.10\n"
+    )
+    detail, _ = await prepared.confirm.confirm(
+        prepared.owner_id,
+        prepared.report_id,
+        prepared.source_id,
+        command(prepared),
+        "read-confirmed",
+        prepared.assets,
+    )
+    saved = await prepared.review.get_configuration(
+        prepared.owner_id, prepared.report_id, prepared.source_id
+    )
+    assert saved is not None and saved.confirmed_import == detail
+    if change == "period":
+        # Keep the pointer and dates unchanged to exercise revision freshness itself.
+        await db_session.execute(
+            update(Report)
+            .where(Report.id == prepared.report_id)
+            .values(period_revision=Report.period_revision + 1)
+        )
+        await db_session.flush()
+        current = await prepared.review.get_configuration(
+            prepared.owner_id, prepared.report_id, prepared.source_id
+        )
+        assert current is not None and current.confirmed_import is None
+    elif change == "configuration":
+        current = await prepared.review.put_configuration(
+            prepared.owner_id,
+            prepared.report_id,
+            prepared.source_id,
+            ImportConfigurationRequest(
+                expected_revision=1,
+                normalization_policy_version="normalize-v1",
+                date_format="%Y-%m-%d",
+                mappings=saved.mappings,
+            ),
+            prepared.assets,
+        )
+        assert current.confirmed_import is None and current.revision == 2
+        assert (
+            await prepared.review.get_configuration(
+                prepared.owner_id, prepared.report_id, prepared.source_id
+            )
+            == current
+        )
+    else:
+        text_source, _ = await prepared.sources.attach_text(
+            prepared.owner_id, prepared.report_id, "new source", "read-new-source"
+        )
+        for source_id in [prepared.source_id, text_source.id]:
+            with pytest.raises(ResourceNotFound):
+                await prepared.review.get_configuration(
+                    prepared.owner_id, prepared.report_id, source_id
+                )
+    for model in (ConfirmedImport, CanonicalDataset, MetricResultSet):
+        assert await db_session.scalar(select(func.count()).select_from(model)) == 1
+    for downstream_model in (AnalysisJob, ReportVersion, PdfExport):
+        assert await db_session.scalar(select(func.count()).select_from(downstream_model)) == 0
+
+
+@pytest.mark.asyncio
+async def test_preview_exact_values_and_full_dataset_blocking(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    bounded = settings.model_copy(update={"source_preview_max_rows": 1})
+    prepared = await prepare_import(
+        db_session,
+        bounded,
+        b"date,campaign,currency,clicks,spend\n"
+        b"2026-01-01, A ,usd,9007199254740993,0.100000000000000001\n"
+        b"2026-01-02,B,USD,0,0.00\n",
+    )
+    preview = prepared.validation.normalized_preview
+    assert preview is not None and preview.truncated
+    assert preview.total_records == 2 and preview.returned_records == 1
+    assert preview.rows[0].values["clicks"] == "9007199254740993"
+    assert preview.rows[0].values["spend"] == "0.100000000000000001"
+    assert prepared.validation.preview_identity is not None
+    full = await prepare_import(
+        db_session,
+        settings,
+        b"date,campaign,currency,clicks,spend\n2026-01-01,A,USD,0,0.00\n",
+    )
+    assert full.validation.normalized_preview is not None
+    assert full.validation.normalized_preview.rows[0].values["clicks"] == "0"
+    blocked = await prepare_import(
+        db_session,
+        bounded,
+        b"date,campaign,currency,clicks,spend\n2026-01-01,A,USD,1,0.10\n2026-01-02,B,USD,bad,0.10\n",
+    )
+    assert blocked.validation.normalized_preview is None
+    assert blocked.validation.preview_identity is None
+    assert blocked.validation.issues[0].source_record_index == 2
+    assert blocked.validation.rejected_row_count == 2
+    for model in (
+        ConfirmedImport,
+        CanonicalDataset,
+        MetricResultSet,
+        AnalysisJob,
+        ReportVersion,
+        PdfExport,
+    ):
+        assert await db_session.scalar(select(func.count()).select_from(model)) == 0
+
+
+@pytest.mark.asyncio
+async def test_sample_bounds_leave_identity_and_warning_evidence_unchanged(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    prepared = await prepare_import(
+        db_session,
+        settings,
+        "date,campaign,currency,clicks,spend,extra\n2026-01-01,你好<script>,USD,0,0.10,x\n".encode(),
+    )
+    identity = prepared.validation.preview_identity
+    original_issues = prepared.validation.issues
+    for cap in [80, 200, 65536]:
+        prepared.review.settings = settings.model_copy(
+            update={"source_preview_max_response_bytes": cap, "source_preview_max_cell_chars": 4}
+        )
+        current = await prepared.review.validate(
+            prepared.owner_id,
+            prepared.report_id,
+            prepared.source_id,
+            ValidateImportRequest(expected_revision=1),
+            prepared.assets,
+        )
+        assert current.preview_identity == identity and current.issues == original_issues
+        assert current.normalized_preview is not None
+        assert len(current.normalized_preview.model_dump_json().encode()) <= cap
+        assert current.normalized_preview.total_records == 1
+        assert current.normalized_preview.truncated
+    prepared.review.settings = settings.model_copy(update={"source_csv_max_bytes": 100})
+    with pytest.raises(ReviewResponseTooLarge):
+        await prepared.review.validate(
+            prepared.owner_id,
+            prepared.report_id,
+            prepared.source_id,
+            ValidateImportRequest(expected_revision=1),
+            prepared.assets,
+        )
+    detail, replayed = await prepared.confirm.confirm(
+        prepared.owner_id,
+        prepared.report_id,
+        prepared.source_id,
+        command(prepared),
+        "bounded-confirm",
+        prepared.assets,
+    )
+    assert not replayed and detail.canonical_data_identity == identity

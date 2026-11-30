@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select, update
@@ -14,7 +14,14 @@ from app.api.source_schemas import (
     ValidateImportRequest,
 )
 from app.core.config import Settings
-from app.db.models import ConfirmedImport, ImportValidation, MetricResultSet, Report
+from app.db.models import (
+    CanonicalDataset,
+    ConfirmedImport,
+    ImportConfiguration,
+    ImportValidation,
+    MetricResultSet,
+    Report,
+)
 from app.db.repositories import ConcurrencyConflict
 from app.domain.assets import AssetServices, ResourceNotFound
 from app.domain.import_review import ImportReviewServices, InvalidMapping
@@ -62,14 +69,29 @@ async def test_review_persists_exact_revision_and_keeps_downstream_empty(
             ColumnMapping(source_column_ordinal=3, canonical_field="clicks"),
         ],
     )
+    assert await review.get_configuration(owner.id, report.id, source.id) is None
+    assert await db_session.scalar(select(func.count()).select_from(ImportConfiguration)) == 0
+    for owner_id, report_id, source_id in [
+        (uuid4(), report.id, source.id),
+        (owner.id, uuid4(), source.id),
+        (owner.id, report.id, uuid4()),
+    ]:
+        with pytest.raises(ResourceNotFound):
+            await review.get_configuration(owner_id, report_id, source_id)
     config = await review.put_configuration(owner.id, report.id, source.id, command, assets)
     assert config.revision == 1
+    saved = await review.get_configuration(owner.id, report.id, source.id)
+    assert saved == config and saved.confirmed_import is None
+    assert await db_session.scalar(select(func.count()).select_from(ImportValidation)) == 0
     with pytest.raises(ConcurrencyConflict):
         await review.put_configuration(owner.id, report.id, source.id, command, assets)
     result = await review.validate(
         owner.id, report.id, source.id, ValidateImportRequest(expected_revision=1), assets
     )
     assert result.confirmation_blocked is True
+    assert result.normalized_preview is None
+    assert result.preview_identity is None
+    assert await db_session.scalar(select(func.count()).select_from(CanonicalDataset)) == 0
     assert (result.error_count, result.warning_count, result.total_records) == (1, 0, 2)
     assert [
         (item.code, item.source_record_index, item.source_column_ordinal) for item in result.issues
@@ -101,11 +123,12 @@ async def test_review_persists_exact_revision_and_keeps_downstream_empty(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("race", ["period", "source"])
+@pytest.mark.parametrize("race", ["period", "source", "configuration"])
 async def test_validation_rejects_changed_input_before_persisting(
     db_session: AsyncSession,
     settings: Settings,
     race: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner, report, _ = await seed_report(db_session, subject=str(uuid4()))
     assert db_session.bind is not None
@@ -145,7 +168,10 @@ async def test_validation_rejects_changed_input_before_persisting(
     )
     read_original = review._bytes
 
-    async def change_while_reading(*args: object) -> bytes:
+    async def change_while_reading(
+        asset_service: AssetServices, owner_id: UUID, report_id: UUID, source_id: UUID
+    ) -> bytes:
+        monkeypatch.setattr(review, "_bytes", read_original)
         if race == "period":
             await db_session.execute(
                 update(Report)
@@ -153,11 +179,26 @@ async def test_validation_rejects_changed_input_before_persisting(
                 .values(period_revision=Report.period_revision + 1)
             )
             await db_session.flush()
+        elif race == "configuration":
+            current = await review.get_configuration(owner.id, report.id, source.id)
+            assert current is not None
+            await review.put_configuration(
+                owner.id,
+                report.id,
+                source.id,
+                ImportConfigurationRequest(
+                    expected_revision=1,
+                    normalization_policy_version="normalize-v1",
+                    date_format="%Y-%m-%d",
+                    mappings=current.mappings,
+                ),
+                assets,
+            )
         else:
             await sources.attach_text(owner.id, report.id, "changed", "race-text")
-        return await read_original(*args)  # type: ignore[arg-type]
+        return await read_original(asset_service, owner_id, report_id, source_id)
 
-    review._bytes = change_while_reading  # type: ignore[method-assign]
+    monkeypatch.setattr(review, "_bytes", change_while_reading)
     with pytest.raises((ConcurrencyConflict, ResourceNotFound)):
         await review.validate(
             owner.id, report.id, source.id, ValidateImportRequest(expected_revision=1), assets
