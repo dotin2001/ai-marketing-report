@@ -40,6 +40,17 @@ const messages: Record<string, string> = {
   request_failed: "The request could not be completed. Try again.",
 };
 
+const analysisMessages: Record<string, string> = {
+  unauthenticated: "Authentication is required to view analysis.",
+  resource_not_found: "The requested report or analysis was not found.",
+  revision_conflict: "The analysis input or attempt changed. Refresh status before acting again.",
+  idempotency_conflict: "This request key conflicts with another analysis command. Refresh and review the request.",
+  job_not_retryable: "This analysis cannot be retried. Refresh its current status.",
+  validation_failed: "The analysis request was invalid. Refresh the current report references.",
+  invalid_cursor: "Analysis history changed or its cursor expired. Refresh status.",
+  request_failed: "The analysis request could not be completed. Refresh status.",
+};
+
 function details(value: unknown): ApiFieldDetail[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -51,9 +62,13 @@ function details(value: unknown): ApiFieldDetail[] {
   });
 }
 
-export function errorFromResponse(status: number, body: unknown): ReportApiError {
+export function errorFromResponse(status: number, body: unknown, context?: "analysis"): ReportApiError {
   const envelope = record(record(body)?.error);
   const suppliedCode = envelope?.code;
+  if (context === "analysis") {
+    const code = status === 401 ? "unauthenticated" : status === 404 ? "resource_not_found" : typeof suppliedCode === "string" && Object.hasOwn(analysisMessages, suppliedCode) ? suppliedCode : "request_failed";
+    return new ReportApiError(status, code, analysisMessages[code], envelope?.retryable === true, details(envelope?.details));
+  }
   const code = typeof suppliedCode === "string" && Object.hasOwn(messages, suppliedCode)
     ? suppliedCode : status === 401 ? "unauthenticated" : status === 404 ? "resource_not_found" : "request_failed";
   return new ReportApiError(status, code, messages[code], envelope?.retryable === true, details(envelope?.details));
@@ -67,7 +82,7 @@ export function invalidResponse(): ReportApiError {
   return new ReportApiError(502, "invalid_response", "The report response was invalid.", true);
 }
 
-export async function request(path: string, init?: RequestInit): Promise<unknown> {
+export async function request(path: string, init?: RequestInit, context?: "analysis"): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, { credentials: "same-origin", cache: "no-store", ...init });
@@ -76,6 +91,6 @@ export async function request(path: string, init?: RequestInit): Promise<unknown
   }
   let body: unknown;
   try { body = await response.json(); } catch { body = null; }
-  if (!response.ok) throw errorFromResponse(response.status, body);
+  if (!response.ok) throw errorFromResponse(response.status, body, context);
   return body;
 }

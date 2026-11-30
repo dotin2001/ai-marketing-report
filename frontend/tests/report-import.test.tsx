@@ -25,7 +25,7 @@ const sourceId = "11111111-1111-4111-8111-111111111111";
 const report = {
   id: reportId, name: "Import report", period: { start_date: "2026-01-01", end_date: "2026-01-31" },
   stage: "created", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
-  objectives: ["Growth"], current_source_id: null,
+  active_draft: { id: "88888888-8888-4888-8888-888888888888", revision: 1 }, current_dataset_id: null, current_metric_result_set_id: null, current_analysis_result_id: null, objectives: ["Growth"], current_source_id: null,
 };
 const source = {
   id: sourceId, report_id: reportId, source_type: "csv" as const, byte_size: 12,

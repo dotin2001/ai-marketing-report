@@ -39,7 +39,7 @@ function SourceReview({ source, preview, previewState, onRetry }: {
         <div><dt className="font-semibold text-neutral-700">Type</dt><dd className="text-neutral-900">{source.source_type === "csv" ? "CSV" : "Pasted text"}</dd></div>
         <div><dt className="font-semibold text-neutral-700">Size</dt><dd className="text-neutral-900">{formatBytes(source.byte_size)}</dd></div>
       </dl>
-      <p className="mt-5 text-sm text-neutral-600">{source.source_type === "csv" ? "Review CSV mapping and normalized data below before confirming." : "Pasted content remains unvalidated claims."} Attachment has not calculated metrics or started analysis.</p>
+      <p className="mt-5 text-sm text-neutral-600">{source.source_type === "csv" ? "Review CSV mapping and normalized data below before confirming." : "Pasted content remains unvalidated claims."} Source review and confirmation are separate from explicitly requesting analysis.</p>
       {previewState === "loading" && <p role="status" aria-live="polite" className="mt-6 text-sm text-neutral-700">Loading bounded preview…</p>}
       {previewState === "error" && <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950"><p>Preview could not be loaded. The source remains attached.</p><button type="button" onClick={onRetry} className={`mt-3 underline ${focusClass}`}>Retry preview</button></div>}
       {previewState === "ready" && preview && (
@@ -215,6 +215,7 @@ export function ImportPage({ reportId }: { reportId: string }) {
   return (
     <div className="mx-auto w-full max-w-5xl px-5 pb-20 pt-8 sm:px-8 sm:pt-12">
       <Link href="/" className={`${buttonClass} px-0 text-neutral-700`}><ArrowLeft size={17} aria-hidden="true" /> Back to reports</Link>
+      <Link href={`/reports/${encodeURIComponent(reportId)}/analysis`} className={`${buttonClass} ml-3 text-emerald-900`}>Analysis</Link>
       <header className="mt-5 border-b border-neutral-200 pb-8">
         <p className="text-xs font-bold uppercase tracking-[0.15em] text-emerald-800">Data import</p>
         <h1 className="mt-2 break-words text-3xl font-semibold text-neutral-950 sm:text-5xl">{report.name}</h1>

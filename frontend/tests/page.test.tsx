@@ -101,7 +101,7 @@ describe("report listing", () => {
   it("reauthorizes a created ID and shows an older replay outside the first page", async () => {
     const newer = { ...report, id: "33333333-3333-4333-8333-333333333333", name: "Newer report" };
     listMock.mockResolvedValue(page([newer]));
-    detailMock.mockResolvedValue({ ...report, objectives: ["Growth"], current_source_id: null });
+    detailMock.mockResolvedValue({ ...report, active_draft: { id: "88888888-8888-4888-8888-888888888888", revision: 1 }, current_dataset_id: null, current_metric_result_set_id: null, current_analysis_result_id: null, objectives: ["Growth"], current_source_id: null });
     render(<ReportListing createdId={report.id} />);
     expect(await screen.findByText("Q1 acquisition")).toBeInTheDocument();
     expect(screen.getByText("Newer report")).toBeInTheDocument();
@@ -115,7 +115,7 @@ describe("report listing", () => {
     expect(await screen.findByText("Q1 acquisition")).toBeInTheDocument();
     expect(screen.getAllByText("Q1 acquisition")).toHaveLength(1);
     first.unmount();
-    detailMock.mockResolvedValue({ ...report, objectives: ["Growth"], current_source_id: null });
+    detailMock.mockResolvedValue({ ...report, active_draft: { id: "88888888-8888-4888-8888-888888888888", revision: 1 }, current_dataset_id: null, current_metric_result_set_id: null, current_analysis_result_id: null, objectives: ["Growth"], current_source_id: null });
     render(<ReportListing createdId={report.id} />);
     await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
     expect(screen.getAllByText("Q1 acquisition")).toHaveLength(1);

@@ -24,6 +24,10 @@ export interface ReportSummary {
 export interface ReportDetail extends ReportSummary {
   objectives: string[];
   current_source_id: string | null;
+  active_draft: { id: string; revision: number };
+  current_dataset_id: string | null;
+  current_metric_result_set_id: string | null;
+  current_analysis_result_id: string | null;
 }
 
 export interface PageInfo {
@@ -67,14 +71,20 @@ function parseSummary(value: unknown): ReportSummary {
   };
 }
 
+function uuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value); }
+function reference(value: unknown): value is string | null { return value === null || uuid(value); }
+
 function parseDetail(value: unknown): ReportDetail {
   const summary = parseSummary(value);
   const item = record(value);
-  if (!Array.isArray(item?.objectives) || !item.objectives.every((entry) => typeof entry === "string") ||
+  const draft = record(item?.active_draft);
+  if (!draft || !uuid(draft.id) || typeof draft.revision !== "number" || !Number.isSafeInteger(draft.revision) || draft.revision < 1 ||
+    !reference(item?.current_source_id) || !reference(item?.current_dataset_id) || !reference(item?.current_metric_result_set_id) || !reference(item?.current_analysis_result_id) ||
+    !Array.isArray(item?.objectives) || !item.objectives.every((entry) => typeof entry === "string") ||
     !(item.current_source_id === null || typeof item.current_source_id === "string")) {
     throw new ReportApiError(502, "invalid_response", "The report response was invalid.", true);
   }
-  return { ...summary, objectives: item.objectives as string[], current_source_id: item.current_source_id as string | null };
+  return { ...summary, objectives: item.objectives as string[], current_source_id: item.current_source_id as string | null, active_draft: { id: draft.id, revision: draft.revision }, current_dataset_id: item.current_dataset_id as string | null, current_metric_result_set_id: item.current_metric_result_set_id as string | null, current_analysis_result_id: item.current_analysis_result_id as string | null };
 }
 
 function parsePage(value: unknown): ReportPage {

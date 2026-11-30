@@ -40,7 +40,7 @@ describe("report API boundary", () => {
 
   it("sends the creation key and keeps the report detail typed", async () => {
     const fetcher = vi.fn().mockImplementation(async () =>
-      json({ data: { ...summary, objectives: ["Growth"], current_source_id: null } }, 201));
+      json({ data: { ...summary, active_draft: { id: "88888888-8888-4888-8888-888888888888", revision: 1 }, current_dataset_id: null, current_metric_result_set_id: null, current_analysis_result_id: null, objectives: ["Growth"], current_source_id: null } }, 201));
     vi.stubGlobal("fetch", fetcher);
 
     const command = {
@@ -61,7 +61,7 @@ describe("report API boundary", () => {
   it("retains a current source ID and rejects malformed report detail", async () => {
     const sourceId = "11111111-1111-4111-8111-111111111111";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ data: {
-      ...summary, objectives: ["Growth"], current_source_id: sourceId,
+      ...summary, active_draft: { id: "88888888-8888-4888-8888-888888888888", revision: 1 }, current_dataset_id: null, current_metric_result_set_id: null, current_analysis_result_id: null, objectives: ["Growth"], current_source_id: sourceId,
     } })).mockResolvedValueOnce(json({ data: { ...summary, objectives: ["Growth"] } })));
     expect((await getReport(summary.id)).current_source_id).toBe(sourceId);
     await expect(getReport(summary.id)).rejects.toMatchObject({ code: "invalid_response" });
@@ -93,5 +93,16 @@ describe("report API boundary", () => {
     });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ data: [], page: {} })));
     await expect(listReports()).rejects.toBeInstanceOf(ReportApiError);
+  });
+});
+
+describe("analysis references on report detail", () => {
+  const detail = { ...summary, objectives: ["Growth"], current_source_id: null, active_draft: { id: summary.id, revision: 3 }, current_dataset_id: null, current_metric_result_set_id: null, current_analysis_result_id: null };
+  it("retains valid draft/reference fields while tolerating additive fields", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ data: { ...detail, current_dataset_id: summary.id, current_metric_result_set_id: summary.id, future: true } })));
+    const report = await getReport(summary.id); expect(report.active_draft).toEqual(detail.active_draft); expect(report.current_dataset_id).toBe(summary.id); expect(report.current_analysis_result_id).toBeNull();
+  });
+  it.each([{ ...detail, active_draft: null }, { ...detail, active_draft: { id: summary.id, revision: 0 } }, { ...detail, current_dataset_id: "invalid" }, { ...detail, current_metric_result_set_id: undefined }, { ...detail, current_analysis_result_id: 12 }])("rejects malformed runtime references", async (value) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ data: value }))); await expect(getReport(summary.id)).rejects.toMatchObject({ code: "invalid_response" });
   });
 });
