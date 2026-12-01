@@ -12,12 +12,18 @@ from app.api.dependencies import (
     get_version_services,
 )
 from app.api.report_schemas import DraftDetail, Page
-from app.api.version_schemas import VersionDetail, VersionSummary
+from app.api.version_schemas import (
+    VersionCreateEnvelope,
+    VersionCreationAcknowledgement,
+    VersionDetail,
+    VersionSummary,
+)
 from app.core.config import Settings
 from app.core.resources import ResourceClients
 from app.db.repositories import ConcurrencyConflict, IdempotencyConflict
 from app.domain.reports import InvalidCursor, ReportNotFound
 from app.domain.version_service import VersionNotFound
+from app.domain.versions import InvalidVersionCreationReceipt
 from app.main import create_app
 
 
@@ -75,16 +81,29 @@ class FakeVersions:
         )
 
     async def create(
-        self, owner: UUID, report: UUID, revision: int, key: str
-    ) -> tuple[VersionDetail, bool]:
+        self, owner: UUID, report: UUID, draft: UUID, revision: int, key: str
+    ) -> tuple[VersionCreateEnvelope, bool]:
         if report != self.report_id:
             raise ReportNotFound
         if key == "conflict":
             raise IdempotencyConflict
-        if revision != 1:
+        if key == "invalid-receipt":
+            raise InvalidVersionCreationReceipt
+        if revision != 1 or draft != self.draft_id:
             raise ConcurrencyConflict
         self.calls += 1
-        return self.detail_model(), self.calls > 1
+        detail = self.detail_model()
+        return VersionCreateEnvelope(
+            data=detail,
+            creation=VersionCreationAcknowledgement(
+                report_id=report,
+                draft_id=draft,
+                draft_revision=revision,
+                version_id=detail.id,
+                snapshot_identity=detail.snapshot_identity,
+                outcome="created",
+            ),
+        ), self.calls > 1
 
     async def list(
         self, owner: UUID, report: UUID, limit: int, cursor: str | None
@@ -133,14 +152,47 @@ def test_version_routes_and_openapi(settings: Settings) -> None:
     base = f"/api/v1/reports/{fake.report_id}/versions"
     with TestClient(app) as client:
         created = client.post(
-            base, json={"expected_draft_revision": 1}, headers={"Idempotency-Key": "k"}
+            base,
+            json={"expected_draft_id": str(fake.draft_id), "expected_draft_revision": 1},
+            headers={"Idempotency-Key": "k"},
         )
         assert created.status_code == 201
+        assert created.json()["creation"] == {
+            "report_id": str(fake.report_id),
+            "draft_id": str(fake.draft_id),
+            "draft_revision": 1,
+            "version_id": str(fake.version_id),
+            "snapshot_identity": "a" * 64,
+            "outcome": "created",
+        }
+        for command in (
+            {"expected_draft_revision": 1},
+            {"expected_draft_id": "bad", "expected_draft_revision": 1},
+            {"expected_draft_id": str(fake.draft_id), "expected_draft_revision": True},
+            {"expected_draft_id": str(fake.draft_id), "expected_draft_revision": 0},
+            {"expected_draft_id": str(fake.draft_id), "expected_draft_revision": 1, "extra": 1},
+        ):
+            assert (
+                client.post(base, json=command, headers={"Idempotency-Key": "invalid"}).status_code
+                == 422
+            )
+        invalid_receipt = client.post(
+            base,
+            json={
+                "expected_draft_id": str(fake.draft_id),
+                "expected_draft_revision": 1,
+            },
+            headers={"Idempotency-Key": "invalid-receipt"},
+        )
+        assert invalid_receipt.status_code == 500
+        assert invalid_receipt.json()["error"]["code"] == "internal_error"
         assert created.json()["data"]["snapshot"]["source"]["checksum_sha256"] == "b" * 64
         assert created.json()["data"]["created_at"].endswith("Z")
         assert (
             client.post(
-                base, json={"expected_draft_revision": 1}, headers={"Idempotency-Key": "k"}
+                base,
+                json={"expected_draft_id": str(fake.draft_id), "expected_draft_revision": 1},
+                headers={"Idempotency-Key": "k"},
             ).headers["Idempotency-Replayed"]
             == "true"
         )
@@ -157,24 +209,38 @@ def test_version_routes_and_openapi(settings: Settings) -> None:
         assert client.get(f"{base}/{uuid4()}").status_code == 404
         assert (
             client.post(
-                base, json={"expected_draft_revision": 2}, headers={"Idempotency-Key": "k2"}
+                base,
+                json={"expected_draft_id": str(fake.draft_id), "expected_draft_revision": 2},
+                headers={"Idempotency-Key": "k2"},
             ).status_code
             == 409
         )
         assert (
             client.post(
-                base, json={"expected_draft_revision": 1}, headers={"Idempotency-Key": "conflict"}
+                base,
+                json={"expected_draft_id": str(fake.draft_id), "expected_draft_revision": 1},
+                headers={"Idempotency-Key": "conflict"},
             ).json()["error"]["code"]
             == "idempotency_conflict"
         )
         assert (
             client.post(
                 base,
-                json={"expected_draft_revision": 1, "owner_id": str(uuid4())},
+                json={
+                    "expected_draft_id": str(fake.draft_id),
+                    "expected_draft_revision": 1,
+                    "owner_id": str(uuid4()),
+                },
                 headers={"Idempotency-Key": "k3"},
             ).status_code
             == 422
         )
         paths = app.openapi()["paths"]
+        schemas = app.openapi()["components"]["schemas"]
+        assert set(schemas["CreateVersionRequest"]["required"]) == {
+            "expected_draft_id",
+            "expected_draft_revision",
+        }
+        assert set(schemas["VersionCreateEnvelope"]["required"]) == {"data", "creation"}
         assert "/api/v1/reports/{report_id}/versions" in paths
         assert "/api/v1/reports/{report_id}/versions/{version_id}/restore" in paths

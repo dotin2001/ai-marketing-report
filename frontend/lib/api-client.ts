@@ -51,6 +51,24 @@ const analysisMessages: Record<string, string> = {
   request_failed: "The analysis request could not be completed. Refresh status.",
 };
 
+const versionMessages: Record<string, string> = {
+  unauthenticated: "Authentication is required to view saved versions.",
+  resource_not_found: "The requested report, version or export was not found.",
+  revision_conflict: "The draft or export attempt changed. Refresh and review before acting again.",
+  stale_input: "The captured input changed. Refresh and review before acting again.",
+  idempotency_conflict: "This command conflicts with a prior request. Review history before choosing a new intent.",
+  lifecycle_conflict: "The saved inputs are not ready. Review source confirmation and analysis in the editor.",
+  job_not_retryable: "This export cannot be retried. Refresh its current status.",
+  export_not_ready: "The PDF is not ready to download. Refresh export status.",
+  dependency_unavailable: "PDF storage is temporarily unavailable. Try the download again.",
+  invalid_cursor: "History changed or its cursor expired. Restart from the first page.",
+  validation_failed: "The version request was invalid. Review the current draft or export.",
+  invalid_request: "The version request was invalid. Review before trying again.",
+  rate_limited: "Too many requests. Wait before trying again.",
+  internal_error: "The command outcome could not be confirmed. Review history or resend the identical request.",
+  request_failed: "The version request could not be completed. Try an explicit refresh.",
+};
+
 function details(value: unknown): ApiFieldDetail[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -62,9 +80,14 @@ function details(value: unknown): ApiFieldDetail[] {
   });
 }
 
-export function errorFromResponse(status: number, body: unknown, context?: "analysis"): ReportApiError {
+export function errorFromResponse(status: number, body: unknown, context?: "analysis" | "versions"): ReportApiError {
   const envelope = record(record(body)?.error);
   const suppliedCode = envelope?.code;
+  if (context === "versions") {
+    const code = status === 401 ? "unauthenticated" : status === 404 ? "resource_not_found" : typeof suppliedCode === "string" && Object.hasOwn(versionMessages, suppliedCode) ? suppliedCode : "request_failed";
+    const paths = new Set(["expected_draft_id", "expected_draft_revision", "expected_attempt_count", "input_identity", "template_version", "cursor", "limit"]);
+    return new ReportApiError(status, code, versionMessages[code], envelope?.retryable === true, details(envelope?.details).filter(d => ["required", "unknown_field", "invalid_field"].includes(d.code) && d.path.every(p => typeof p === "string" && paths.has(p))));
+  }
   if (context === "analysis") {
     const code = status === 401 ? "unauthenticated" : status === 404 ? "resource_not_found" : typeof suppliedCode === "string" && Object.hasOwn(analysisMessages, suppliedCode) ? suppliedCode : "request_failed";
     return new ReportApiError(status, code, analysisMessages[code], envelope?.retryable === true, details(envelope?.details));
@@ -82,7 +105,7 @@ export function invalidResponse(): ReportApiError {
   return new ReportApiError(502, "invalid_response", "The report response was invalid.", true);
 }
 
-export async function request(path: string, init?: RequestInit, context?: "analysis"): Promise<unknown> {
+export async function request(path: string, init?: RequestInit, context?: "analysis" | "versions"): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, { credentials: "same-origin", cache: "no-store", ...init });

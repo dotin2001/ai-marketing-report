@@ -104,7 +104,7 @@ describe("report import page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Attach CSV" }));
     expect(await screen.findByText("Correct the input or retry the same submission.")).toBeInTheDocument();
     expect(screen.getByText(/Selected: input.csv/)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "Retry attachment" }));
     expect(await screen.findByText("safe.csv")).toBeInTheDocument();
     await waitFor(() => expect(previewMock).toHaveBeenCalledWith(reportId, sourceId));

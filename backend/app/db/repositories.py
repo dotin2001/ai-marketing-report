@@ -1398,6 +1398,27 @@ async def finalize_idempotency(
     return record
 
 
+def _version_creation_snapshot(
+    version: ReportVersion, draft_id: UUID, revision: int, outcome: str
+) -> str:
+    return json.dumps(
+        {
+            "schema_version": 1,
+            "kind": "version_creation",
+            "creation": {
+                "report_id": str(version.report_id),
+                "draft_id": str(draft_id),
+                "draft_revision": revision,
+                "version_id": str(version.id),
+                "snapshot_identity": version.snapshot_identity.hex(),
+                "outcome": outcome,
+            },
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
 async def create_report_version(
     session: AsyncSession,
     *,
@@ -1471,6 +1492,11 @@ async def create_report_version(
                 result_type="report_version",
                 result_id=existing.id,
                 success_status=201,
+                result_snapshot=(
+                    _version_creation_snapshot(existing, draft_id, expected_revision, "reused")
+                    if idempotency.operation == "create-version-v3"
+                    else None
+                ),
             )
         return existing
     current = await session.scalar(
@@ -1506,6 +1532,11 @@ async def create_report_version(
             result_type="report_version",
             result_id=version.id,
             success_status=201,
+            result_snapshot=(
+                _version_creation_snapshot(version, draft_id, expected_revision, "created")
+                if idempotency.operation == "create-version-v3"
+                else None
+            ),
         )
     return version
 

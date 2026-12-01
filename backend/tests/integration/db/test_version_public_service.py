@@ -72,7 +72,8 @@ async def test_public_version_history_restore_and_isolation(db_session: AsyncSes
     owner, report, draft = await confirmed_text_report(db_session)
     other, other_report, _ = await seed_report(db_session, subject=str(uuid4()))
     service = service_for(db_session)
-    first, replayed = await service.create(owner.id, report.id, 1, "first")
+    first_result, replayed = await service.create(owner.id, report.id, draft.id, 1, "first")
+    first = first_result.data
     assert not replayed and first.version_number == 1
     assert first.snapshot.source.source_type == "text"
     assert first.dataset_id is None and first.latest_pdf_export is None
@@ -94,12 +95,13 @@ async def test_public_version_history_restore_and_isolation(db_session: AsyncSes
     await db_session.flush()
     export_summary = (await service.detail(owner.id, report.id, first.id)).latest_pdf_export
     assert export_summary is not None and export_summary.id == export.id
-    repeated, replayed = await service.create(owner.id, report.id, 1, "first")
+    repeated_result, replayed = await service.create(owner.id, report.id, draft.id, 1, "first")
+    repeated = repeated_result.data
     assert replayed and repeated.id == first.id
     with pytest.raises(IdempotencyConflict):
-        await service.create(owner.id, report.id, 2, "first")
+        await service.create(owner.id, report.id, draft.id, 2, "first")
     with pytest.raises(ConcurrencyConflict):
-        await service.create(owner.id, report.id, 2, "stale")
+        await service.create(owner.id, report.id, draft.id, 2, "stale")
     await save_draft_objectives(
         db_session,
         owner_id=owner.id,
@@ -109,7 +111,8 @@ async def test_public_version_history_restore_and_isolation(db_session: AsyncSes
         objectives=["Second objective"],
     )
     await db_session.flush()
-    second, _ = await service.create(owner.id, report.id, 2, "second")
+    second_result, _ = await service.create(owner.id, report.id, draft.id, 2, "second")
+    second = second_result.data
     page1, paging1 = await service.list(owner.id, report.id, 1, None)
     assert [item.id for item in page1] == [second.id]
     assert paging1.has_more and paging1.next_cursor
@@ -122,7 +125,8 @@ async def test_public_version_history_restore_and_isolation(db_session: AsyncSes
         objectives=["Third objective"],
     )
     await db_session.flush()
-    third, _ = await service.create(owner.id, report.id, 3, "third")
+    third_result, _ = await service.create(owner.id, report.id, draft.id, 3, "third")
+    third = third_result.data
     page2, paging2 = await service.list(owner.id, report.id, 1, paging1.next_cursor)
     assert [item.id for item in page2] == [first.id]
     assert not paging2.has_more
@@ -142,7 +146,10 @@ async def test_public_version_history_restore_and_isolation(db_session: AsyncSes
     assert not replayed and restored.objectives == ["Explain acquisition performance"]
     again, replayed = await service.restore(owner.id, report.id, first.id, draft.id, 3, "restore")
     assert replayed and again.id == restored.id
-    original_replay, replayed = await service.create(owner.id, report.id, 1, "first")
+    original_replay_result, replayed = await service.create(
+        owner.id, report.id, draft.id, 1, "first"
+    )
+    original_replay = original_replay_result.data
     assert replayed and original_replay.id == first.id
     with pytest.raises(ConcurrencyConflict):
         await service.restore(owner.id, report.id, first.id, draft.id, 3, "stale-restore")
@@ -169,7 +176,8 @@ async def test_public_version_history_restore_and_isolation(db_session: AsyncSes
 async def test_legacy_version_read_does_not_infer_bindings(db_session: AsyncSession) -> None:
     owner, report, draft = await confirmed_text_report(db_session)
     service = service_for(db_session)
-    modern, _ = await service.create(owner.id, report.id, 1, "modern")
+    modern_result, _ = await service.create(owner.id, report.id, draft.id, 1, "modern")
+    modern = modern_result.data
     old_data = modern.snapshot.model_dump(
         mode="json", exclude={"dataset_id", "metric_result_set_id", "analysis_result_id", "charts"}
     )

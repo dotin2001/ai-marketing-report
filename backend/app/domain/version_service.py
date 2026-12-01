@@ -10,11 +10,17 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.report_schemas import DraftDetail, Page
-from app.api.version_schemas import VersionDetail, VersionSummary
+from app.api.version_schemas import (
+    VersionCreateEnvelope,
+    VersionCreationAcknowledgement,
+    VersionDetail,
+    VersionSummary,
+)
 from app.db.models import IdempotencyRecord, PdfExport, ReportVersion
 from app.db.repositories import get_report, get_version, list_versions_page
 from app.db.session import transaction
@@ -26,7 +32,11 @@ from app.domain.reports import (
     ReportServices,
     validate_idempotency_key,
 )
-from app.domain.versions import restore_saved_version, save_current_report_version
+from app.domain.versions import (
+    InvalidVersionCreationReceipt,
+    restore_saved_version,
+    save_current_report_version,
+)
 
 CURSOR_ROUTE = "/api/v1/reports/{report_id}/versions"
 CURSOR_ORDER = "version_number:desc,id:desc"
@@ -129,7 +139,7 @@ class VersionServices:
         return await session.scalar(
             select(IdempotencyRecord).where(
                 IdempotencyRecord.principal_id == owner_id,
-                IdempotencyRecord.operation == "create-version-v2",
+                IdempotencyRecord.operation == "create-version-v3",
                 IdempotencyRecord.scope_kind == "report",
                 IdempotencyRecord.scope_id == report_id,
                 IdempotencyRecord.key_digest == sha256(key.encode()).digest(),
@@ -137,25 +147,12 @@ class VersionServices:
         )
 
     async def create(
-        self, owner_id: UUID, report_id: UUID, expected_revision: int, key: str
-    ) -> tuple[VersionDetail, bool]:
+        self, owner_id: UUID, report_id: UUID, draft_id: UUID, expected_revision: int, key: str
+    ) -> tuple[VersionCreateEnvelope, bool]:
         validate_idempotency_key(key)
         async with transaction(self.sessions) as session:
-            report = await get_report(session, owner_id=owner_id, report_id=report_id)
-            if report is None:
+            if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
                 raise ReportNotFound
-            prior = await self._idempotency_record(session, owner_id, report_id, key)
-            previous_version = (
-                await get_version(
-                    session, owner_id=owner_id, report_id=report_id, version_id=prior.result_id
-                )
-                if prior is not None and prior.result_type == "report_version" and prior.result_id
-                else None
-            )
-            draft_id = previous_version.source_draft_id if previous_version else None
-            if draft_id is None:
-                draft = await self.reports._draft(session, report)
-                draft_id = draft.id
             replay_state: list[bool] = []
             version = await save_current_report_version(
                 session,
@@ -167,7 +164,43 @@ class VersionServices:
                 idempotency_key=key,
                 replayed=replay_state,
             )
-            return await self._detail(session, version), bool(replay_state)
+            record = await self._idempotency_record(session, owner_id, report_id, key)
+            try:
+                if record is None or record.result_snapshot is None:
+                    raise InvalidVersionCreationReceipt
+                stored = json.loads(record.result_snapshot)
+                if (
+                    not isinstance(stored, dict)
+                    or set(stored) != {"schema_version", "kind", "creation"}
+                    or type(stored["schema_version"]) is not int
+                    or stored["schema_version"] != 1
+                    or stored["kind"] != "version_creation"
+                ):
+                    raise InvalidVersionCreationReceipt
+                receipt = VersionCreationAcknowledgement.model_validate(stored["creation"])
+                if (
+                    receipt.report_id != report_id
+                    or receipt.draft_id != draft_id
+                    or receipt.draft_revision != expected_revision
+                    or receipt.version_id != version.id
+                    or receipt.snapshot_identity != version.snapshot_identity.hex()
+                    or record.result_id != version.id
+                    or record.result_type != "report_version"
+                    or record.success_status != 201
+                    or (
+                        receipt.outcome == "created"
+                        and (
+                            version.source_draft_id != draft_id
+                            or version.source_draft_revision != expected_revision
+                        )
+                    )
+                ):
+                    raise InvalidVersionCreationReceipt
+            except (ValueError, TypeError, ValidationError):
+                raise InvalidVersionCreationReceipt from None
+            return VersionCreateEnvelope(
+                data=await self._detail(session, version), creation=receipt
+            ), bool(replay_state)
 
     async def list(
         self, owner_id: UUID, report_id: UUID, limit: int, cursor: str | None

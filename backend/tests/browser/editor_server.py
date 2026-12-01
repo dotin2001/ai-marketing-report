@@ -12,6 +12,8 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
+from hashlib import sha256
 from uuid import UUID
 
 from alembic.config import Config
@@ -26,17 +28,39 @@ from app.api.dependencies import AuthenticatedPrincipal, get_authenticated_princ
 from app.api.errors import APIError
 from app.core.config import Settings
 from app.db import Base
-from app.db.models import AnalysisResult, PdfExport, Principal, ReportSource, ReportVersion
+from app.db.models import (
+    AnalysisResult,
+    PdfExport,
+    PdfExportAttempt,
+    Principal,
+    ReportDraft,
+    ReportSource,
+    ReportVersion,
+)
+from app.db.repositories import (
+    attach_source,
+    confirm_source_review,
+    create_report,
+    create_report_version,
+    report_snapshot_identity,
+)
+from app.db.snapshots import ReportVersionSnapshot
 from app.db.testing import validate_test_database
 from app.domain.analysis_jobs import AnalysisJobServices
 from app.domain.assets import AssetServices
 from app.domain.dataset_reads import DatasetReadServices
 from app.domain.import_confirmation import ImportConfirmationServices
 from app.domain.import_review import ImportReviewServices
+from app.domain.pdf_exports import PdfExportServices
 from app.domain.reports import ReportServices
 from app.domain.sources import SourceServices
+from app.domain.version_service import VersionServices
 from app.jobs.analysis_worker import execute_analysis
+from app.jobs.pdf_worker import execute_pdf
 from app.main import create_app
+from app.pdf.errors import PdfRenderFailure
+from app.pdf.renderer import PdfRenderer
+from app.pdf.version import SavedVersion
 from app.storage.coordinator import StorageCoordinator
 from app.storage.fake import FakeObjectStorage
 from app.storage.keys import TrustedKeyBuilder
@@ -154,6 +178,36 @@ def make_app() -> FastAPI:
             app.state.analysis_job_services = AnalysisJobServices(
                 sessions, "browser-signing-key" * 3, publisher=publish
             )
+            app.state.version_services = VersionServices(sessions, "browser-signing-key" * 3)
+            renderer = PdfRenderer(resolved)
+
+            def publish_pdf(owner: UUID, report_id: UUID, export: UUID, ordinal: int) -> None:
+                async def render(saved: SavedVersion) -> bytes:
+                    # Test-only deterministic first-attempt failure; never a production control.
+                    if ordinal == 1 and saved.validated_snapshot().report_name.startswith(
+                        "[fail-first-pdf]"
+                    ):
+                        raise PdfRenderFailure("render_failed")
+                    return await renderer.render(saved)
+
+                task = asyncio.create_task(
+                    execute_pdf(
+                        sessions,
+                        app.state.asset_services,
+                        owner,
+                        report_id,
+                        export,
+                        ordinal,
+                        render,
+                        resolved.generated_pdf_max_bytes,
+                    )
+                )
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+
+            app.state.pdf_export_services = PdfExportServices(
+                sessions, "browser-signing-key" * 3, publisher=publish_pdf
+            )
             yield
         finally:
             if tasks:
@@ -181,6 +235,8 @@ async def counts(report_id: UUID) -> dict[str, int]:
                 ("exports", PdfExport),
                 ("sources", ReportSource),
                 ("analysis_results", AnalysisResult),
+                ("drafts", ReportDraft),
+                ("attempts", PdfExportAttempt),
             ):
                 result[name] = int(
                     await connection.scalar(
@@ -193,8 +249,84 @@ async def counts(report_id: UUID) -> dict[str, int]:
         await engine.dispose()
 
 
+async def seed_legacy_text() -> dict[str, str]:
+    """CLI-only fixture, never an application route; safe target checked before connecting."""
+    engine = create_async_engine(target_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    owner_id = OWNERS["owner"]
+    try:
+        async with sessions() as session, session.begin():
+            report, draft = await create_report(
+                session,
+                owner_id=owner_id,
+                name="Legacy text fixture",
+                period_start=date(2026, 1, 1),
+                period_end=date(2026, 1, 31),
+                objectives=["Review saved claims"],
+            )
+            content = "Unvalidated legacy browser fixture"
+            source = ReportSource(
+                owner_id=owner_id,
+                report_id=report.id,
+                source_type="text",
+                checksum_sha256=sha256(content.encode()).digest(),
+                byte_size=len(content),
+                media_type="text/plain",
+                encoding="utf-8",
+                inline_text=content,
+            )
+            await attach_source(session, owner_id=owner_id, report_id=report.id, source=source)
+            await confirm_source_review(
+                session,
+                owner_id=owner_id,
+                report_id=report.id,
+                source_id=source.id,
+                source_checksum=source.checksum_sha256,
+                confirmed_by=owner_id,
+            )
+        modern, _ = await VersionServices(sessions, "browser-signing-key" * 3).create(
+            owner_id,
+            report.id,
+            draft.id,
+            draft.revision,
+            "seed-modern",
+        )
+        snapshot = modern.data.snapshot.model_dump(
+            mode="json",
+            exclude={
+                "dataset_id",
+                "metric_result_set_id",
+                "analysis_result_id",
+                "charts",
+            },
+        )
+        snapshot["schema_version"] = 1
+        legacy = ReportVersionSnapshot.model_validate(snapshot)
+        async with sessions() as session, session.begin():
+            version = await create_report_version(
+                session,
+                owner_id=owner_id,
+                report_id=report.id,
+                draft_id=draft.id,
+                expected_revision=draft.revision,
+                snapshot=legacy,
+                snapshot_identity=report_snapshot_identity(legacy),
+                template_version="report-v1",
+            )
+        return {
+            "report_id": str(report.id),
+            "legacy_id": str(version.id),
+            "modern_id": str(modern.data.id),
+        }
+    finally:
+        await engine.dispose()
+
+
 def main() -> None:
     target_url()  # Before migrations, connection or cleanup.
+    if len(sys.argv) == 2 and sys.argv[1] == "--seed-legacy-text":
+        print(json.dumps(asyncio.run(seed_legacy_text())))
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--counts":
         print(json.dumps(asyncio.run(counts(UUID(sys.argv[2])))))
         return

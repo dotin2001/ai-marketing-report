@@ -221,7 +221,7 @@ docker compose -p mkt-rp-assistant --env-file infra/.env -f infra/compose.yaml d
 
 This reset does not remove source files, host dependency caches, unrelated Docker resources, or any cloud data.
 
-## Report editor browser verification (GH-25)
+## Report editor, version history and PDF browser verification (GH-25/GH-26)
 
 The editor at `/reports/{reportId}/edit` reads computed KPIs and attached AI output,
 then explicitly saves narrative, limitations, claims and chart declarations to the
@@ -247,8 +247,9 @@ keep local application dotenv settings out of test processes. Do not print secre
 ```sh
 npm --prefix frontend ci
 npm --prefix frontend exec -- playwright install chromium
+uv --cache-dir backend/.uv-cache --directory backend run python -m playwright install chromium
 # Export the existing isolated database settings described above first.
-npm --prefix frontend run test:browser -- tests/browser/report-editor.spec.ts
+npm --prefix frontend run test:browser -- tests/browser/report-editor.spec.ts tests/browser/version-history.spec.ts
 ```
 
 Use the repository Node/npm engine versions. The database must be dedicated to this
@@ -261,17 +262,54 @@ object storage service, OpenAI key or live provider is needed. Test-only backend
 settings and provider/storage adapters are deterministic and do not contact these
 services.
 
+Install each matching Chromium binary only when missing. The existing optional
+`PDF_BROWSER_EXECUTABLE_PATH` can select an installed absolute executable path for
+backend rendering. The browser tests and Python renderer may use different pinned
+Playwright browser versions; check both runtimes. No live provider is used by default.
+
 `backend/tests/browser/editor_server.py` uses real report/import/confirmation/metric,
-draft, analysis execution and ownership paths. Its principal dependency override is
+draft, analysis, version and PDF services, actual worker execution and ownership paths.
+At least one successful PDF uses the actual `report-v1` Playwright renderer and bundled
+font. Storage stays private through the deterministic fake adapter. The harness alone
+recognizes a report name starting with `[fail-first-pdf]` to fail PDF attempt 1 safely;
+retry runs the real renderer for the same immutable version and logical export.
+Its principal dependency override is
 confined to that test process, with two fixed fixture principals selected by a
 fixture cookie. It adds no application routes and no production authentication
 bypass. The suite creates reports and sources through the real HTTP API (and tests
 the main create/import/confirm/analyze UI journey), then verifies edits, reopen,
 conflicts, uncertain saves, authorization and stale/mixed-currency chart fallbacks.
-The internal `--counts <report-id>` CLI reads only version/export/source/analysis
-counts from the validated test database for before/after assertions.
+The internal `--counts <report-id>` CLI reads version/export/source/analysis/draft/attempt
+counts from the validated test database for before/after assertions. The test-only
+`--seed-legacy-text` CLI seeds confirmed text schema 1/2 versions using existing domain
+and repository paths, after the same fail-closed target validation. Neither control
+is an HTTP route or a production feature.
 
-Screenshots and test failure artifacts go under `/tmp/mkt-gh25-*`, outside source
+The extended journey explicitly saves a version separately from Save draft, generates
+and downloads a version-bound PDF, changes the current draft and verifies downloaded
+PDF text still contains saved markers and exact saved KPI presentation. History opens
+without mutation. Restore requires fresh current-draft identity/revision and confirmation;
+replay navigates only after confirming the restored draft is still active. Tests cover
+lost committed responses and repeated clicks, same-export retry, owner/anonymous access,
+stale commands, legacy/text-only snapshots and narrow keyboard focus behavior.
+
+Commands and unsaved edits remain in memory only. Refresh/reload reads persisted history
+and never resends a mutation automatically. Reload loses an unresolved command's key;
+review history before choosing an explicit new intent. Other tabs' unsaved text cannot
+be recovered or merged automatically. Hidden tabs pause selected-export polling; read
+failure stops it with last-known/stale status and explicit Refresh. PDF downloads use
+the authorized stream, a bounded reader and temporary Blob URL cleanup, without storing
+bytes or links in browser storage.
+
+For focused frontend verification, run:
+
+```sh
+npm --prefix frontend test -- tests/versions-api.test.ts tests/version-actions.test.ts tests/version-history.test.tsx tests/version-detail.test.tsx tests/report-editor.test.tsx tests/editor-state.test.ts tests/editor-api.test.ts
+npm run frontend:check
+```
+
+Screenshots, downloaded fixture PDFs and test failure artifacts go under `/tmp/mkt-gh25-*`
+and `/tmp/mkt-gh26-*`, outside source
 control. Browser specs are excluded from Vitest. The fixture database remains after
 the suite for investigation; stop your temporary PostgreSQL server when finished.
 A subsequent browser suite resets that dedicated database after validation.

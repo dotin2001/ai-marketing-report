@@ -336,7 +336,7 @@ Paths in this table are relative to `/api/v1`. Nested paths retain `report_id` a
 | `GET /reports/{report_id}/analysis-jobs` | `PageQuery` | `200 Page<AnalysisJobSummary>` | None |
 | `GET /reports/{report_id}/analysis-jobs/{job_id}` | None | `200 AnalysisJobDetail` | None |
 | `POST /reports/{report_id}/analysis-jobs/{job_id}/retry` | `RetryAnalysisJobRequest` | `202 AnalysisJobDetail` | Required idempotency key and unchanged semantic input |
-| `POST /reports/{report_id}/versions` | `CreateVersionRequest` | `201 VersionDetail` | Required idempotency key and expected draft revision |
+| `POST /reports/{report_id}/versions` | `CreateVersionRequest` | `201 VersionCreateEnvelope` | Required idempotency key and expected draft ID/revision |
 | `GET /reports/{report_id}/versions` | `PageQuery` | `200 Page<VersionSummary>` | None |
 | `GET /reports/{report_id}/versions/{version_id}` | None | `200 VersionDetail` | None |
 | `POST /reports/{report_id}/versions/{version_id}/restore` | `RestoreVersionRequest` | `200 DraftDetail` | Required idempotency key and expected current draft revision |
@@ -364,7 +364,7 @@ All mutation models reject undeclared fields. Accepted content is bounded by rev
 | `ConfirmTextReviewRequest` | Exact source review revision and explicit acknowledgement that extracted figures remain unvalidated claims |
 | `CreateAnalysisJobRequest` | Current `dataset_id`, `canonical_data_identity`, `metric_result_set_id`, `objectives_revision`, and `expected_draft_revision` |
 | `RetryAnalysisJobRequest` | Expected semantic input identity and last observed attempt ordinal |
-| `CreateVersionRequest` | `expected_draft_revision` for the exact active draft snapshot |
+| `CreateVersionRequest` | Required `expected_draft_id` UUID and positive integer `expected_draft_revision` for the exact active draft snapshot; revision-only requests return 422 |
 | `RestoreVersionRequest` | `expected_current_draft_revision`; restoration copies the selected immutable snapshot into a new active draft |
 | `CreatePdfExportRequest` | Explicit supported `template_version`; the parent path supplies the immutable report version |
 | `RetryPdfExportRequest` | Expected immutable input identity and last observed attempt ordinal; the version and template binding cannot change |
@@ -440,7 +440,34 @@ The key's uniqueness scope is authenticated principal, operation, parent resourc
 - Replays cannot create additional reports, sources, confirmations, logical jobs, versions, exports, attempts, sequence gaps, or side effects.
 - Analysis and PDF commands resolve to the persisted logical job or export; an individual worker attempt is not the idempotent result. A retry command has its own key, while database uniqueness and legal state transitions ensure repeated HTTP delivery or broker redelivery creates at most one intended new attempt.
 
-Mutable drafts and import configurations use compare-and-set semantics. The domain transaction verifies the submitted `expected_revision`, performs the mutation, and increments the revision atomically. A stale value returns `409 revision_conflict` with only allowlisted expected/current metadata and leaves stored and submitted content unmerged. Analysis creation also captures the expected draft revision and full semantic input identity; analysis retry requires that identity to remain current. Version creation snapshots exactly `expected_draft_revision`, restoration compares `expected_current_draft_revision`, and PDF creation/retry stays bound to the immutable version, template, and input identity. Process-local locks, timestamp-only freshness, and quickly expired keys do not satisfy these guarantees.
+Mutable drafts and import configurations use compare-and-set semantics. The domain transaction verifies the submitted `expected_revision`, performs the mutation, and increments the revision atomically. A stale value returns `409 revision_conflict` with only allowlisted expected/current metadata and leaves stored and submitted content unmerged. Analysis creation also captures the expected draft revision and full semantic input identity; analysis retry requires that identity to remain current. Version creation atomically checks `expected_draft_id` and `expected_draft_revision` under the report lock before snapshot construction or reuse. Restoration compares `expected_draft_id` and `expected_draft_revision`, and PDF creation/retry stays bound to the immutable version, template, and input identity. Process-local locks, timestamp-only freshness, and quickly expired keys do not satisfy these guarantees.
+
+Version creation returns `{data: VersionDetail, creation: VersionCreationAcknowledgement}`.
+The acknowledgement contains `report_id`, `draft_id`, `draft_revision`, `version_id`,
+`snapshot_identity` and `outcome` (`created` or `reused`). Validate the captured command
+against `creation`, then the returned version/snapshot against `data`. Same-content
+reuse preserves the existing version's original `source_draft_id`/revision, which can
+differ from the accepted requesting draft. History/detail reads keep their existing
+resource envelopes. Creating a version never creates a PDF export.
+
+New version commands use the internal `create-version-v3` idempotency namespace and
+persist the original acknowledgement atomically in the existing result snapshot.
+Identical replay returns that receipt with `Idempotency-Replayed: true` even after
+the draft changes or becomes inactive. Changed command tuples conflict. Keys found
+in the legacy `create-version-v2` namespace return 409 `idempotency_conflict`; review
+history before choosing an explicit new intent. Missing/corrupt new receipts fail
+with sanitized 500 `internal_error`, without guessing or creating replacement work.
+For a release, drain old version-create writers before enabling the new endpoint
+and matching clients. Mixed old/new write traffic is unsupported. Rollback must
+disable writes and preserve records/history rather than restore revision-only writes.
+
+Verify this contract with existing `APP_ENV=test`, distinct `DATABASE_URL` and
+`TEST_DATABASE_URL` (an isolated approved local database ending in `_test`), and
+`MIGRATION_DATABASE_URL` targeting that test database. Apply existing migrations
+with `uv --cache-dir backend/.uv-cache --directory backend run alembic upgrade head`.
+Run `uv --cache-dir backend/.uv-cache --directory backend run pytest tests/unit/api/test_version_schemas.py tests/contract/api/test_version_routes.py tests/integration/db/test_version_creation_identity.py tests/integration/db/test_version_public_service.py tests/integration/db/test_saved_version_service.py`,
+then `npm run backend:check`. Use `AI_LOCAL_DISABLE_DOTENV=1` when supplying isolated
+test settings directly so local dotenv values cannot override the test setup.
 
 ### Standard errors and HTTP mapping
 

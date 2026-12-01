@@ -25,6 +25,7 @@ from app.db.models import (
     DraftLimitation,
     DraftNarrativeItem,
     DraftObjective,
+    IdempotencyRecord,
     ImportColumnMapping,
     ImportConfiguration,
     ImportConfigurationRevision,
@@ -42,6 +43,7 @@ from app.db.models import (
 )
 from app.db.repositories import (
     ConcurrencyConflict,
+    IdempotencyConflict,
     create_report_version,
     finalize_idempotency,
     get_version,
@@ -50,6 +52,10 @@ from app.db.repositories import (
     restore_version_to_draft,
 )
 from app.db.snapshots import ReportVersionSnapshotV2
+
+
+class InvalidVersionCreationReceipt(Exception):
+    """The durable version command result cannot be safely acknowledged."""
 
 
 async def _rows(
@@ -94,10 +100,21 @@ async def save_current_report_version(
             sort_keys=True,
         ).encode()
     ).digest()
+    legacy = await session.scalar(
+        select(IdempotencyRecord.id).where(
+            IdempotencyRecord.principal_id == owner_id,
+            IdempotencyRecord.operation == "create-version-v2",
+            IdempotencyRecord.scope_kind == "report",
+            IdempotencyRecord.scope_id == report_id,
+            IdempotencyRecord.key_digest == sha256(idempotency_key.encode()).digest(),
+        )
+    )
+    if legacy is not None:
+        raise IdempotencyConflict("legacy version command requires history review")
     record = await resolve_idempotency(
         session,
         principal_id=owner_id,
-        operation="create-version-v2",
+        operation="create-version-v3",
         scope_kind="report",
         scope_id=report_id,
         raw_key=idempotency_key,
@@ -110,7 +127,7 @@ async def save_current_report_version(
             session, owner_id=owner_id, report_id=report_id, version_id=record.result_id
         )
         if replay is None or record.result_type != "report_version":
-            raise ConcurrencyConflict("saved version replay is unavailable")
+            raise InvalidVersionCreationReceipt
         return replay
     report = await session.scalar(
         select(Report)
@@ -119,6 +136,7 @@ async def save_current_report_version(
             Report.owner_id == owner_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     draft = await session.scalar(
         select(ReportDraft).where(

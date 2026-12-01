@@ -18,12 +18,14 @@ from app.api.version_schemas import (
     CreateVersionRequest,
     RestoredDraftEnvelope,
     RestoreVersionRequest,
+    VersionCreateEnvelope,
     VersionEnvelope,
     VersionListEnvelope,
 )
 from app.db.repositories import ConcurrencyConflict, IdempotencyConflict
 from app.domain.reports import InvalidCursor, ReportNotFound
 from app.domain.version_service import VersionNotFound, VersionServices
+from app.domain.versions import InvalidVersionCreationReceipt
 
 router = APIRouter(prefix="/api/v1/reports/{report_id}/versions", tags=["versions"])
 errors: dict[int | str, dict[str, Any]] = {
@@ -44,7 +46,12 @@ def _replay(response: Response, replayed: bool) -> None:
         response.headers["Idempotency-Replayed"] = "true"
 
 
-@router.post("", status_code=201, response_model=VersionEnvelope, responses=errors)
+@router.post(
+    "",
+    status_code=201,
+    response_model=VersionCreateEnvelope,
+    responses={**errors, 500: {"model": ErrorEnvelope}},
+)
 async def create_version(
     report_id: UUID,
     command: CreateVersionRequest,
@@ -52,13 +59,21 @@ async def create_version(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
     services: Annotated[VersionServices, Depends(get_version_services)],
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
-) -> VersionEnvelope:
+) -> VersionCreateEnvelope:
     try:
-        detail, replayed = await services.create(
-            principal.id, report_id, command.expected_draft_revision, idempotency_key
+        result, replayed = await services.create(
+            principal.id,
+            report_id,
+            command.expected_draft_id,
+            command.expected_draft_revision,
+            idempotency_key,
         )
         _replay(response, replayed)
-        return VersionEnvelope(data=detail)
+        return result
+    except InvalidVersionCreationReceipt:
+        raise APIError(
+            500, "internal_error", "The saved version acknowledgement is unavailable."
+        ) from None
     except ReportNotFound:
         raise _not_found() from None
     except ValueError:

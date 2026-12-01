@@ -13,6 +13,7 @@ from app.db.snapshots import ReportVersionSnapshot, ReportVersionSnapshotV2
 
 
 class CreateVersionRequest(StrictModel):
+    expected_draft_id: UUID
     expected_draft_revision: StrictInt = Field(ge=1)
 
 
@@ -107,6 +108,20 @@ class VersionDetail(VersionSummary):
 
 class VersionEnvelope(StrictModel):
     data: VersionDetail
+
+
+class VersionCreationAcknowledgement(StrictModel):
+    report_id: UUID
+    draft_id: UUID
+    draft_revision: StrictInt = Field(ge=1)
+    version_id: UUID
+    snapshot_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    outcome: Literal["created", "reused"]
+
+
+class VersionCreateEnvelope(StrictModel):
+    data: VersionDetail
+    creation: VersionCreationAcknowledgement
 
 
 class VersionListEnvelope(StrictModel):
