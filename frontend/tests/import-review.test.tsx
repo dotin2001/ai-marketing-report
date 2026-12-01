@@ -87,7 +87,9 @@ describe("CSV review", () => {
   it.each(["network", "conflict"])("recovers %s save by exact persisted comparison", async (kind) => {
     save.mockRejectedValueOnce(new ReportApiError(kind === "network" ? 0 : 409, kind === "network" ? "network_error" : "revision_conflict", "Read saved state.", true));
     render(<ImportReview {...props} />); await loaded(); changeFormat(); click("Save mapping"); await screen.findByText("Read saved state.");
-    expect(screen.getByRole("alert")).toHaveFocus(); get.mockResolvedValue({ ...configuration, revision: 2, date_format: "%d/%m/%Y" }); click("Read saved mapping");
+    // The alert can render before the passive effect moves keyboard focus.
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveFocus());
+    get.mockResolvedValue({ ...configuration, revision: 2, date_format: "%d/%m/%Y" }); click("Read saved mapping");
     await screen.findByText(/Mapping save recovered/); expect(save).toHaveBeenCalledTimes(1); expect(screen.getByRole("button", { name: "Validate data" })).toBeEnabled();
   });
   it("requires explicit reload or reapply after a conflicting newer save and preserves edits through read failure", async () => {

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
@@ -10,9 +8,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.db import Base
 from app.db.models import (
     AnalysisJob,
     AnalysisJobAttempt,
@@ -37,29 +34,11 @@ from app.db.repositories import (
     save_draft_objectives,
     stale_running_analysis_attempts,
 )
-from app.db.testing import validate_test_database
 from app.domain.analysis_jobs import current_analysis_input
 from tests.integration.db.conftest import seed_report
 from tests.integration.db.test_datasets_and_metrics import seed_dataset_metric_aggregate
 
 pytestmark = pytest.mark.postgres
-
-
-@pytest.fixture
-async def concurrent_engine() -> AsyncIterator[AsyncEngine]:
-    target = validate_test_database(
-        app_env=os.environ.get("APP_ENV"),
-        test_database_url=os.environ.get("TEST_DATABASE_URL"),
-        database_url=os.environ.get("DATABASE_URL"),
-    )
-    engine = create_async_engine(target.url, pool_pre_ping=False)
-    table_names = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
-    try:
-        yield engine
-    finally:
-        async with engine.begin() as connection:
-            await connection.execute(text(f"TRUNCATE TABLE {table_names} CASCADE"))
-        await engine.dispose()
 
 
 async def seed_analysis_job(

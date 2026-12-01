@@ -22,7 +22,6 @@ from app.domain.assets import ResourceNotFound
 from tests.integration.db.test_datasets_and_metrics import seed_dataset_metric_aggregate
 
 pytestmark = pytest.mark.postgres
-pytest_plugins = ("tests.integration.db.test_analysis_jobs",)
 
 
 @pytest.mark.asyncio

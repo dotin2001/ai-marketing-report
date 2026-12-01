@@ -220,3 +220,58 @@ docker compose -p mkt-rp-assistant --env-file infra/.env -f infra/compose.yaml d
 ```
 
 This reset does not remove source files, host dependency caches, unrelated Docker resources, or any cloud data.
+
+## Report editor browser verification (GH-25)
+
+The editor at `/reports/{reportId}/edit` reads computed KPIs and attached AI output,
+then explicitly saves narrative, limitations, claims and chart declarations to the
+mutable draft. Save does not create a version or export. Original source data,
+computed metric values and AI reference output remain read-only. AI content enters
+an editable draft only through **Use in draft**.
+
+Editor-owned exits ask whether to stay or discard when edits or a save outcome are
+unresolved. A `beforeunload` handler is attached only while needed. Browser back,
+close, forced reload, crashes and operating-system termination are browser-controlled;
+warning prompts and recovery are not guaranteed. Unsaved customer text is never
+written to localStorage or sessionStorage. Save before leaving.
+
+Maintained Chromium tests use Playwright (development dependency only). Browser
+plugin is not available in this environment, so verification uses regular Playwright.
+There is no new required runtime environment variable. Use the existing isolated
+PostgreSQL settings from the database section: `APP_ENV=test`, `DATABASE_URL`,
+`TEST_DATABASE_URL`, `MIGRATION_DATABASE_URL`. The test database must end in `_test`,
+use an approved local host and differ from `DATABASE_URL`; for this harness the
+migration URL must exactly equal the test URL. Set `AI_LOCAL_DISABLE_DOTENV=1` to
+keep local application dotenv settings out of test processes. Do not print secrets.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend exec -- playwright install chromium
+# Export the existing isolated database settings described above first.
+npm --prefix frontend run test:browser -- tests/browser/report-editor.spec.ts
+```
+
+Use the repository Node/npm engine versions. The database must be dedicated to this
+suite: startup applies existing Alembic migrations and truncates product tables only
+after test-target validation. Never run this harness against a shared database or
+concurrently with another database suite. The PostgreSQL server is supplied by the
+caller; Playwright starts/stops the fixture backend on `127.0.0.1:8025` and Next.js on
+`127.0.0.1:3025`, and refuses to reuse existing servers. Ports must be free. No Redis,
+object storage service, OpenAI key or live provider is needed. Test-only backend
+settings and provider/storage adapters are deterministic and do not contact these
+services.
+
+`backend/tests/browser/editor_server.py` uses real report/import/confirmation/metric,
+draft, analysis execution and ownership paths. Its principal dependency override is
+confined to that test process, with two fixed fixture principals selected by a
+fixture cookie. It adds no application routes and no production authentication
+bypass. The suite creates reports and sources through the real HTTP API (and tests
+the main create/import/confirm/analyze UI journey), then verifies edits, reopen,
+conflicts, uncertain saves, authorization and stale/mixed-currency chart fallbacks.
+The internal `--counts <report-id>` CLI reads only version/export/source/analysis
+counts from the validated test database for before/after assertions.
+
+Screenshots and test failure artifacts go under `/tmp/mkt-gh25-*`, outside source
+control. Browser specs are excluded from Vitest. The fixture database remains after
+the suite for investigation; stop your temporary PostgreSQL server when finished.
+A subsequent browser suite resets that dedicated database after validation.
