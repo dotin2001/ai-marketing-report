@@ -9,6 +9,8 @@ vi.mock("@/lib/reports-api", async (importOriginal) => {
   return { ...actual, listReports: vi.fn(), getReport: vi.fn() };
 });
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
+
 const { listReports, getReport } = await import("@/lib/reports-api");
 const listMock = vi.mocked(listReports);
 const detailMock = vi.mocked(getReport);

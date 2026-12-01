@@ -1,4 +1,6 @@
 "use client";
+
+import { SignInLink } from "@/components/sign-in-link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { readEditorReport, type Draft } from "@/lib/editor-api";
@@ -39,6 +41,7 @@ function Detail({ reportId, versionId }: { reportId: string; versionId: string }
   }
   return <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-8">
     <h1 className="text-3xl font-semibold">{denial === 401 ? "Authentication required" : denial === 404 ? "Version not found" : version ? `Saved version ${version.version_number}` : "Saved version"}</h1>
+    {denial === 401 && <SignInLink returnTo={`/reports/${reportId}/versions/${versionId}`} />}
     <nav className="flex flex-wrap gap-3" aria-label="Saved version navigation"><a className={button} href={`/reports/${reportId}/versions`}>Version history</a><a className={button} href={`/reports/${reportId}/edit`}>Back to editor</a><button className={button} disabled={loading || restorePhase === "pending" || restorePhase === "reading"} onClick={() => void load()}>Refresh saved version</button></nav>
     <p role="status" aria-live="polite">{loading ? "Loading saved version…" : notice}</p>
     {error && <div ref={errorRef} role="alert" tabIndex={-1}><p>{error}</p>{!version && !denial && <p>Saved detail is unavailable or unsupported. No current report data has been substituted.</p>}</div>}

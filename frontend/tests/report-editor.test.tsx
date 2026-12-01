@@ -85,3 +85,12 @@ describe("immutable version save", () => {
     vi.mocked(api.readEditorReport).mockResolvedValueOnce(report({ active_draft: draft({ id: id(99) }) })); render(<EditorPage reportId={id(1)} />); await loaded(); click("Save version"); await screen.findByText(/active draft or inputs changed/); expect(versionCreate).not.toHaveBeenCalled(); click("Refresh saved draft"); await loaded(); versionCreate.mockRejectedValueOnce(new ReportApiError(409, "lifecycle_conflict", "private", false)); click("Save version"); await screen.findByRole("alert"); expect(screen.getByRole("alert")).toHaveTextContent(/source confirmation and analysis/); limitation("preserved"); expect(screen.getByDisplayValue("preserved")).toBeInTheDocument();
   });
 });
+
+it("guards sign-in navigation after a CSRF rejection without discarding dirty edits", async () => {
+  save.mockRejectedValueOnce(new ReportApiError(403, "forbidden", "Your session needs review. Sign in again before retrying this action.", false));
+  render(<EditorPage reportId={id(1)} />); await loaded(); limitation("unsaved during session review"); click("Save draft");
+  await screen.findByText(/Your session needs review/);
+  fireEvent.click(screen.getByRole("link", { name: "Sign in" }));
+  expect(screen.getByRole("dialog")).toBeInTheDocument(); click("Stay and keep editing");
+  expect(screen.getByDisplayValue("unsaved during session review")).toBeInTheDocument(); expect(push).not.toHaveBeenCalled(); expect(save).toHaveBeenCalledTimes(1);
+});

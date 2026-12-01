@@ -1,5 +1,7 @@
 "use client";
 
+import { SignInLink } from "@/components/sign-in-link";
+
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ClipboardPaste, RotateCcw, Upload } from "lucide-react";
@@ -203,7 +205,7 @@ export function ImportPage({ reportId }: { reportId: string }) {
     <div className="mx-auto max-w-5xl px-5 py-10 sm:px-8">
       <Link href="/" className={`${buttonClass} text-neutral-700`}>← Back to reports</Link>
       {reportState === "loading" && <p role="status" className="mt-8">Loading report…</p>}
-      {reportState === "auth" && <div role="alert" className="mt-8 rounded-xl border border-amber-200 bg-amber-50 p-6"><h1 className="text-xl font-semibold">Authentication required</h1><p>Sign in through your organization’s configured authentication to import data.</p></div>}
+      {reportState === "auth" && <div role="alert" className="mt-8 rounded-xl border border-amber-200 bg-amber-50 p-6"><h1 className="text-xl font-semibold">Authentication required</h1><p>Sign in with your local account to import data.</p><SignInLink returnTo={`/reports/${reportId}/import`} /></div>}
       {reportState === "missing" && <div role="alert" className="mt-8 rounded-xl border border-neutral-200 bg-white p-6"><h1 className="text-xl font-semibold">Report unavailable</h1><p>The requested report was not found.</p></div>}
       {reportState === "error" && <div role="alert" className="mt-8 rounded-xl border border-red-200 bg-red-50 p-6"><h1 className="text-xl font-semibold">Report could not be loaded</h1><button type="button" onClick={() => void loadReport()} className={`${buttonClass} mt-4 border border-red-300 bg-white`}>Try again</button></div>}
     </div>

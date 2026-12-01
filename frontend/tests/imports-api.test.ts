@@ -21,7 +21,7 @@ describe("import review transport", () => {
     expect(fetchMock.mock.calls[1]).toEqual([`${base}/validate`, expect.objectContaining({ method: "POST", body: '{"expected_revision":1}' })]);
     const payload = { validation_id: validation.id, expected_revision: 1, acknowledged_warning_ids: [issue("mixed_currency", "warning").id] };
     for (let i = 0; i < 2; i++) { respond(confirmed); await confirmImport(reportId, sourceId, payload, "same-key"); }
-    for (const call of fetchMock.mock.calls.slice(2)) { expect(call[0]).toBe(`${base}/confirm`); expect(call[1]).toMatchObject({ body: JSON.stringify(payload), headers: { "Idempotency-Key": "same-key" } }); }
+    for (const call of fetchMock.mock.calls.slice(2)) { expect(call[0]).toBe(`${base}/confirm`); expect(call[1].headers.get("Idempotency-Key")).toBe("same-key"); expect(call[1]).toMatchObject({ body: JSON.stringify(payload), headers: expect.any(Headers) }); }
   });
   it("preserves exact values and warning identities and accepts blocked full-dataset evidence", () => {
     const warnings = [issue("duplicate_row", "warning")];

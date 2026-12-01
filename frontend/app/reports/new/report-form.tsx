@@ -1,5 +1,7 @@
 "use client";
 
+import { SignInLink } from "@/components/sign-in-link";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -113,6 +115,7 @@ export function ReportForm() {
         {hasError && (
           <div ref={errorSummary} tabIndex={-1} role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950 outline-none focus-visible:ring-2 focus-visible:ring-red-800">
             <p className="font-semibold">{state === "auth" ? "Authentication required" : state === "conflict" ? "Submission conflict" : "Check your report details"}</p>
+            {state === "auth" && <SignInLink returnTo="/reports/new" />}
             <p className="mt-1">{formMessage}</p>
           </div>
         )}

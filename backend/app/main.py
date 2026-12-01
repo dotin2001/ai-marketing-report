@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from app.api.analysis_jobs import router as analysis_job_router
+from app.api.auth import router as auth_router
 from app.api.datasets import router as dataset_router
 from app.api.errors import APIError, api_error_handler, request_validation_handler
 from app.api.health import router as health_router
@@ -17,12 +18,14 @@ from app.api.pdf_exports import router as pdf_export_router
 from app.api.reports import router as report_router
 from app.api.sources import router as source_router
 from app.api.versions import router as version_router
+from app.core.auth_sessions import RedisSessionStore
 from app.core.config import Settings
 from app.core.health import ResourceProbeProvider
 from app.core.resources import ResourceClients, create_resource_clients
 from app.db.session import create_session_factory
 from app.domain.analysis_jobs import AnalysisJobServices
 from app.domain.assets import AssetServices
+from app.domain.authentication import AuthenticationService, PrincipalRepository
 from app.domain.dataset_reads import DatasetReadServices
 from app.domain.import_confirmation import ImportConfirmationServices
 from app.domain.import_review import ImportReviewServices
@@ -49,6 +52,14 @@ def create_app(
         app.state.resource_clients = clients
         app.state.object_storage = S3ObjectStorage(clients.object_storage)
         if hasattr(clients, "postgresql"):
+            if resolved_settings.auth_mode == "local-password":
+                principals = PrincipalRepository(create_session_factory(clients.postgresql))
+                app.state.authentication = AuthenticationService(
+                    resolved_settings,
+                    RedisSessionStore(clients.redis, f"mra:{resolved_settings.app_env}:auth"),
+                    principals.ensure,
+                    principals.exists,
+                )
             app.state.report_services = ReportServices(
                 sessions=create_session_factory(clients.postgresql),
                 cursor_secret=resolved_settings.report_cursor_signing_key.get_secret_value(),
@@ -109,6 +120,7 @@ def create_app(
     )
     application.add_exception_handler(APIError, api_error_handler)  # type: ignore[arg-type]
     application.add_exception_handler(RequestValidationError, request_validation_handler)  # type: ignore[arg-type]
+    application.include_router(auth_router)
     application.include_router(health_router)
     application.include_router(pdf_download_router)
     application.include_router(pdf_export_router)

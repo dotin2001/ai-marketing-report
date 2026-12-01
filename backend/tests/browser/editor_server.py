@@ -10,7 +10,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import date
 from hashlib import sha256
@@ -18,6 +18,7 @@ from uuid import UUID
 
 from alembic.config import Config
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -137,6 +138,29 @@ async def runner(_context: PreparedContext) -> RunnerOutput:
 def make_app() -> FastAPI:
     resolved = settings()
     application = create_app(resolved)
+
+    @application.middleware("http")
+    async def fixture_session_metadata(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # Test-only metadata adapter for the shared browser transport's CSRF preflight.
+        # Report authorization still uses the fixture principal override below.
+        if request.url.path == "/api/v1/auth/session":
+            owner = OWNERS.get(request.cookies.get("editor_owner", ""))
+            if owner is None:
+                return JSONResponse({"error": {"code": "unauthenticated"}}, status_code=401)
+            return JSONResponse(
+                {
+                    "data": {
+                        "principal_id": str(owner),
+                        "username": "browser-fixture",
+                        "expires_at": "2099-01-01T00:00:00Z",
+                        "csrf_token": "c" * 43,
+                    }
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        return await call_next(request)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

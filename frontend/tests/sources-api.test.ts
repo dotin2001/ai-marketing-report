@@ -35,9 +35,11 @@ describe("source API boundary", () => {
     const fetcher = vi.fn().mockResolvedValue(json({ data: { ...source, source_type: "text", display_filename: null } }, 201));
     vi.stubGlobal("fetch", fetcher);
     await attachText(source.report_id, "a\n💡", "same-command");
+    expect(fetcher.mock.calls[0][1].headers.get("Idempotency-Key")).toBe("same-command");
+    expect(fetcher.mock.calls[0][1].headers.get("Content-Type")).toBe("application/json");
     expect(fetcher.mock.calls[0][1]).toMatchObject({
       method: "POST", body: JSON.stringify({ content: "a\n💡" }),
-      headers: { "Content-Type": "application/json", "Idempotency-Key": "same-command" },
+      headers: expect.any(Headers),
     });
   });
 
@@ -83,10 +85,11 @@ describe("CSV transport", () => {
     const updates: unknown[] = [];
     const file = new File(["a,b\n1,2"], "a.csv", { type: "text/csv" });
     const pending = attachCsv(source.report_id, file, "upload-key", (event) => updates.push(event));
+    await Promise.resolve();
     const xhr = FakeXHR.current;
     expect(xhr.url).toBe(`/api/v1/reports/${source.report_id}/sources/csv`);
     expect(xhr.withCredentials).toBe(true);
-    expect(xhr.headers).toEqual({ "Idempotency-Key": "upload-key" });
+    expect(xhr.headers).toEqual({ "Idempotency-Key": "upload-key", "X-CSRF-Token": "c".repeat(43) });
     expect([...xhr.body!.keys()]).toEqual(["file"]);
     expect(xhr.body!.get("file")).toBe(file);
     xhr.upload.onprogress?.({ lengthComputable: true, loaded: 5, total: 10 } as ProgressEvent);
@@ -104,6 +107,7 @@ describe("CSV transport", () => {
     vi.stubGlobal("XMLHttpRequest", FakeXHR);
     const updates: unknown[] = [];
     const pending = attachCsv(source.report_id, new File(["a"], "a.csv"), "retry-key", (event) => updates.push(event));
+    await Promise.resolve();
     FakeXHR.current.upload.onprogress?.({ lengthComputable: false, loaded: 1, total: 0 } as ProgressEvent);
     FakeXHR.current.onerror?.();
     expect(updates.at(-1)).toEqual({ kind: "uploading", loaded: null, total: null });

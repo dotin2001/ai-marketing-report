@@ -78,7 +78,7 @@ export function parseAI(v: unknown, report: EditorReport, jobId: string): { job:
 const path = (reportId: string) => `/reports/${encodeURIComponent(reportId)}`;
 export function editorError(cause: unknown): ReportApiError {
   const e = cause instanceof ReportApiError ? cause : new ReportApiError(0, "network_error", "", true);
-  const message = e.status === 401 ? "Authentication is required to edit reports." : e.status === 404 ? "The requested report was not found." : e.status === 409 ? "The saved draft changed. Review saved and local content before saving again." : e.status === 422 ? "The draft is invalid. Review the highlighted fields." : "Could not complete the editor request. Refresh to reconcile the saved draft.";
+  const message = e.status === 401 ? "Authentication is required to edit reports." : e.status === 403 ? "Your session needs review. Sign in again before retrying this action." : e.status === 404 ? "The requested report was not found." : e.status === 409 ? "The saved draft changed. Review saved and local content before saving again." : e.status === 422 ? "The draft is invalid. Review the highlighted fields." : "Could not complete the editor request. Refresh to reconcile the saved draft.";
   const allowed = new Set(["narrative", "limitations", "claims", "charts", "content", "classification", "section", "source_id", "id", "title", "scope", "x_label", "y_label", "metric_result_ids"]);
   const details = e.details.filter(d => d.path.every(p => typeof p === "number" ? p >= 0 && p < 100 : allowed.has(p)));
   return new ReportApiError(e.status, e.code, message, e.retryable, details);

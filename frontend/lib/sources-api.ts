@@ -1,3 +1,4 @@
+import { getAuthSession } from "./auth-api";
 import { errorFromResponse, invalidResponse, networkError, record, request } from "@/lib/api-client";
 
 export interface SourceDetail {
@@ -84,14 +85,16 @@ export async function attachText(reportId: string, content: string, key: string)
   })));
 }
 
-export function attachCsv(
+export async function attachCsv(
   reportId: string, file: File, key: string, onUpdate: (update: UploadUpdate) => void,
 ): Promise<SourceDetail> {
+  const session = await getAuthSession();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/v1${path(reportId)}/csv`);
     xhr.withCredentials = true;
     xhr.setRequestHeader("Idempotency-Key", key);
+    xhr.setRequestHeader("X-CSRF-Token", session.csrf_token);
     xhr.upload.onprogress = (event) => {
       onUpdate(event.lengthComputable && event.total > 0
         ? { kind: "uploading", loaded: event.loaded, total: event.total }

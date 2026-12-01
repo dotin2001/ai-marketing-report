@@ -7,7 +7,6 @@ from uuid import UUID
 
 from fastapi import Request
 
-from app.api.errors import APIError
 from app.domain.assets import AssetServices
 from app.domain.pdf_exports import PdfExportServices
 from app.domain.reports import ReportServices
@@ -19,12 +18,17 @@ class AuthenticatedPrincipal:
     id: UUID
 
 
-async def get_authenticated_principal() -> AuthenticatedPrincipal:
-    raise APIError(
-        status_code=401,
-        code="unauthenticated",
-        message="Authentication is required.",
+async def get_authenticated_principal(request: Request) -> AuthenticatedPrincipal:
+    from app.api.auth import service
+    from app.core.auth_sessions import COOKIE_NAME
+
+    session = await service(request).authenticate(
+        request.cookies.get(COOKIE_NAME),
+        method=request.method,
+        origin=request.headers.get("origin"),
+        csrf=request.headers.get("x-csrf-token"),
     )
+    return AuthenticatedPrincipal(UUID(session.principal_id))
 
 
 def get_asset_services(request: Request) -> AssetServices:

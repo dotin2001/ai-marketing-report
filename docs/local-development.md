@@ -31,9 +31,14 @@ The backend consumes `APP_ENV`, `APP_HOST`, `APP_PORT`, `HEALTH_CHECK_TIMEOUT_SE
 
 Migration commands read the server-only `MIGRATION_DATABASE_URL`. PostgreSQL integration tests read the server-only `TEST_DATABASE_URL`; it must name a separate database ending in `_test`, use an approved local or CI host, differ from `DATABASE_URL`, and be used only with `APP_ENV=test`. Neither variable is loaded by the web-process `Settings` model or exposed to the frontend.
 
+Both tool-only URLs may remain in `backend/.env`: web and worker settings exclude
+exactly these two dotenv keys while continuing to reject unknown settings. Alembic
+needs its URL exported or loaded explicitly, for example
+`uv --directory backend run --env-file .env alembic upgrade head` from the repository root.
+
 The frontend consumes `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SOURCE_CSV_MAX_BYTES`, and `NEXT_PUBLIC_SOURCE_TEXT_MAX_BYTES`. Set the API base to the backend origin (for example, `http://127.0.0.1:8000`), without `/api/v1`. Next.js forwards browser requests under its same-origin `/api/v1/*` path to that origin. Set the public CSV and text byte limits to the backend's effective `SOURCE_CSV_MAX_BYTES` and `SOURCE_TEXT_MAX_BYTES`. Both sides default to 10,485,760 bytes (10 MiB) and 1,048,576 bytes (1 MiB), respectively. The backend remains authoritative if settings drift. Never put a password, access key, database URL, Redis URL, or provider key in a `NEXT_PUBLIC_` variable.
 
-The report listing at `/`, creation page at `/reports/new`, and report import page at `/reports/{report_id}/import` require an authenticated backend session. The backend currently returns `401` without an authenticated principal; the frontend displays a sign-in-required state and does not create an anonymous principal. For a local browser journey, use a backend test setup that supplies an authenticated principal. The list, creation, and source requests use browser credentials on the same-origin API path. The import page accepts one CSV file or exact pasted Unicode content, then shows an unvalidated bounded preview; attaching a source does not confirm mapping or start analysis.
+The report listing at `/`, creation page at `/reports/new`, and report import page at `/reports/{report_id}/import` require an authenticated backend session. Enable the local password account as described in the Local password sign-in section, then open `/login`. With authentication disabled or no valid session, the backend returns `401`; the frontend offers Sign in and never creates an anonymous principal. The list, creation, and source requests use browser credentials on the same-origin API path. The import page accepts one CSV file or exact pasted Unicode content, then shows an unvalidated bounded preview; attaching a source does not confirm mapping or start analysis.
 
 Stored source CSVs and generated PDFs are private objects. Their environment-scoped bucket/key identities remain backend-only and PostgreSQL records the owner, report, purpose, byte size, content type, and SHA-256 binding. A completed PDF is downloaded only through the authenticated `/api/v1/reports/{report_id}/versions/{version_id}/pdf-exports/{export_id}/download` boundary, which verifies the complete object before streaming it with private, no-store response headers. There is no public source-file download or object-list endpoint.
 
@@ -313,3 +318,70 @@ and `/tmp/mkt-gh26-*`, outside source
 control. Browser specs are excluded from Vitest. The fixture database remains after
 the suite for investigation; stop your temporary PostgreSQL server when finished.
 A subsequent browser suite resets that dedicated database after validation.
+
+## Local password sign-in
+
+Local password authentication is opt-in and supports one configured operator, without
+registration. It is available only with `APP_ENV=local`; it cannot be enabled in
+staging or production. In `backend/.env`, set `AUTH_MODE=local-password`,
+`LOCAL_AUTH_USERNAME` (letters, digits, dot, underscore or hyphen), and
+`AUTH_ALLOWED_ORIGIN=http://127.0.0.1:3000`. Use that exact browser origin consistently.
+Generate a password hash interactively (the password is never echoed):
+
+```sh
+uv --directory backend run python -m app.core.passwords
+```
+
+Save the resulting hash as a quoted `LOCAL_AUTH_PASSWORD_HASH` in the ignored
+`backend/.env`, then restart FastAPI. No default password is shipped. Never put these
+settings in frontend configuration. Changing username creates a different owner;
+changing password hash invalidates all existing sessions. Existing fixture-owned
+reports are not reassigned. PostgreSQL migrations must already be applied and Redis
+must be running before login. Disabled mode preserves unauthenticated 401 responses.
+
+The backend provides JSON `POST /api/v1/auth/login` with username/password,
+`GET /api/v1/auth/session`, and `POST /api/v1/auth/logout`. Login and session inspection
+return `{data:{principal_id,username,expires_at,csrf_token}}`; the actual session token
+is confined to a host-only HttpOnly SameSite=Strict cookie at `/api/v1`. Authentication
+responses use `Cache-Control: no-store`. The session expires after 30 minutes idle or
+eight hours absolute time, and logout revokes it in Redis. Redis loss fails closed.
+Unsafe cookie-authenticated requests require the configured Origin and the returned
+session-bound `X-CSRF-Token`; browser transport supplies it. A 403 requires explicit
+session review, not automatic replay of report commands. Login attempts are limited
+to ten per direct peer per minute and fifty globally per minute.
+
+Focused auth checks and opt-in Redis smoke verification:
+
+```sh
+uv --cache-dir backend/.uv-cache --directory backend run pytest -q tests/test_config.py tests/unit/auth tests/contract/api/test_auth_routes.py
+# Export the existing guarded isolated PostgreSQL test settings first.
+uv --cache-dir backend/.uv-cache --directory backend run pytest -q -m postgres tests/integration/db/test_authentication.py
+# Uses a fresh UUID namespace and removes only its own exact Redis keys; never flushes Redis.
+uv --cache-dir backend/.uv-cache --directory backend run python -m tests.unit.auth.redis_smoke
+npm run backend:check
+```
+
+Open <http://127.0.0.1:3000/login> and sign in with your configured local account.
+The reports page offers Sign out. Authentication-required screens offer Sign in;
+failed report commands are never replayed automatically after login. Sign-in links
+in an editor with retained unsaved edits use its existing stay/discard confirmation.
+The browser holds CSRF metadata only in memory, including for CSV upload requests.
+
+Real-auth browser verification (export the same isolated PostgreSQL settings used
+for the maintained workflow harness first):
+
+```sh
+npm --prefix frontend run test:browser -- --config playwright.auth.config.ts tests/browser/authentication.spec.ts
+npm --prefix frontend run test:browser -- tests/browser/report-editor.spec.ts tests/browser/version-history.spec.ts
+```
+
+The auth harness uses ports 3031/8031 and the real auth routes and principal dependency,
+with deterministic test session storage. It does not override the principal. Its
+login credentials belong only to tests and are not application defaults. Maintained
+workflow tests retain their fixture principal and a test-only session-metadata adapter.
+Both suites use validated disposable PostgreSQL and never run together on one test
+database. Their configs set the test-only `MRA_BROWSER_TEST_OUTPUT_DIR` selector to
+`auth` or `workflow`, yielding ignored `.next-auth-test` or `.next-workflow-test`
+output so an existing user dev server can keep running. Ordinary startup needs no
+new frontend environment variable. Screenshots are saved outside the repository
+under `/tmp/mkt-login-*`.

@@ -23,3 +23,7 @@ backend/.env
 
 # Local infrastructure credentials
 infra/.env
+
+# Isolated build output for maintained browser suites.
+frontend/.next-auth-test/
+frontend/.next-workflow-test/

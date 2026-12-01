@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { SignInLink } from "@/components/sign-in-link";
+import { SessionControls } from "./session-controls";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw } from "lucide-react";
 
@@ -120,11 +122,14 @@ export function ReportListing({ createdId }: { createdId?: string }) {
         <Link href="/reports/new" className={createLinkClasses}><Plus size={18} aria-hidden="true" /> New report</Link>
       </header>
 
+      {initialState === "ready" && <div className="mt-5"><SessionControls onSignedOut={() => { setReports([]); setCreatedReport(null); setInitialState("auth"); }} /></div>}
+
       {initialState === "loading" && <div role="status" aria-live="polite" className="mt-12 rounded-2xl border border-neutral-200 bg-white p-8 text-neutral-600">Loading reports…</div>}
       {initialState === "auth" && (
         <section role="alert" className="mt-12 rounded-2xl border border-amber-200 bg-amber-50 p-8">
           <h2 className="text-lg font-semibold text-amber-950">Authentication required</h2>
-          <p className="mt-2 text-sm text-amber-900">Sign in through your organization’s configured authentication to view reports.</p>
+          <p className="mt-2 text-sm text-amber-900">Sign in with your local account to view reports.</p>
+          <SignInLink />
         </section>
       )}
       {initialState === "first-error" && (

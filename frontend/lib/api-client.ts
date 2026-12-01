@@ -1,3 +1,5 @@
+import { clearAuthSession, getAuthSession } from "./auth-api";
+
 /** Same-origin API transport and safe public error boundary. */
 export interface ApiFieldDetail {
   code: string;
@@ -81,6 +83,8 @@ function details(value: unknown): ApiFieldDetail[] {
 }
 
 export function errorFromResponse(status: number, body: unknown, context?: "analysis" | "versions"): ReportApiError {
+  if (status === 401 || status === 403) clearAuthSession();
+  if (status === 403) return new ReportApiError(403, "forbidden", "Your session needs review. Sign in again before retrying this action.", false);
   const envelope = record(record(body)?.error);
   const suppliedCode = envelope?.code;
   if (context === "versions") {
@@ -107,8 +111,16 @@ export function invalidResponse(): ReportApiError {
 
 export async function request(path: string, init?: RequestInit, context?: "analysis" | "versions"): Promise<unknown> {
   let response: Response;
+  const unsafe = !["GET", "HEAD", "OPTIONS"].includes((init?.method ?? "GET").toUpperCase());
+  let options = init;
+  if (unsafe) {
+    const session = await getAuthSession();
+    const headers = new Headers(init?.headers);
+    headers.set("X-CSRF-Token", session.csrf_token);
+    options = { ...init, headers };
+  }
   try {
-    response = await fetch(`/api/v1${path}`, { credentials: "same-origin", cache: "no-store", ...init });
+    response = await fetch(`/api/v1${path}`, { ...options, credentials: "same-origin", cache: "no-store" });
   } catch {
     throw networkError();
   }

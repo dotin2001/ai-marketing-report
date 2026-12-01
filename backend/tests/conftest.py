@@ -11,6 +11,7 @@ from app.core.config import Settings
 def valid_settings_data() -> dict[str, Any]:
     return {
         "APP_ENV": "test",
+        "AUTH_MODE": "disabled",
         "APP_HOST": "127.0.0.1",
         "APP_PORT": 8000,
         "HEALTH_CHECK_TIMEOUT_SECONDS": 0.1,
@@ -39,4 +40,4 @@ def valid_settings_data() -> dict[str, Any]:
 
 @pytest.fixture
 def settings(valid_settings_data: dict[str, Any]) -> Settings:
-    return Settings.model_validate(valid_settings_data)
+    return Settings(_env_file=None, **valid_settings_data)

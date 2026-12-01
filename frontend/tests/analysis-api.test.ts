@@ -12,7 +12,10 @@ describe("analysis status API", () => {
     respond(history(job())); await listAnalysisJobs(reportId, "cursor+/="); expect(fetcher.mock.calls[0][0]).toBe(`${base}?limit=25&cursor=cursor%2B%2F%3D`);
     respond({ data: job() }); await getAnalysisJob(reportId, jobId); expect(fetcher.mock.calls[1][0]).toBe(`${base}/${jobId}`);
     const create = { expected_revision: 1, dataset_id: readyReport.current_dataset_id!, metric_result_set_id: readyReport.current_metric_result_set_id! };
-    respond({ data: job() }, 202); await createAnalysis(reportId, create, "create-key"); expect(fetcher.mock.calls[2]).toEqual([base, expect.objectContaining({ method: "POST", credentials: "same-origin", body: JSON.stringify(create), headers: { "Content-Type": "application/json", "Idempotency-Key": "create-key" } })]);
+    respond({ data: job() }, 202); await createAnalysis(reportId, create, "create-key"); expect(fetcher.mock.calls[2]).toEqual([base, expect.objectContaining({ method: "POST", credentials: "same-origin", body: JSON.stringify(create), headers: expect.any(Headers) })]);
+    expect(fetcher.mock.calls[2][1].headers.get("Idempotency-Key")).toBe("create-key");
+    expect(fetcher.mock.calls[2][1].headers.get("Content-Type")).toBe("application/json");
+    expect(fetcher.mock.calls[2][1].headers.get("X-CSRF-Token")).toBe("c".repeat(43));
     for (let i = 0; i < 2; i++) { respond({ data: job("queued", 2) }, 202); await retryAnalysis(reportId, jobId, { expected_attempt_count: 1 }, "retry-key"); }
     expect(fetcher.mock.calls[3]).toEqual(fetcher.mock.calls[4]); expect(fetcher.mock.calls[3][0]).toBe(`${base}/${jobId}/retry`); expect(fetcher.mock.calls[3][1].body).toBe('{"expected_attempt_count":1}');
   });

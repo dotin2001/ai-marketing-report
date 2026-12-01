@@ -1,5 +1,7 @@
 "use client";
 
+import { SignInLink } from "@/components/sign-in-link";
+
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { analysisError, analysisFailureMessage, createAnalysis, getAnalysisJob, retryAnalysis, type AnalysisJob, type AnalysisState } from "@/lib/analysis-api";
@@ -141,7 +143,7 @@ function AnalysisController({ reportId }: { reportId: string }) {
   return <div className="mx-auto max-w-5xl px-5 pb-16 pt-8 sm:px-8">
     <nav aria-label="Analysis navigation" className="flex flex-wrap gap-3"><Link href="/" className={button}>Back to reports</Link><Link href={`/reports/${encodeURIComponent(reportId)}/edit`} className={button}>Review and edit report</Link><Link href={`/reports/${encodeURIComponent(reportId)}/import`} className={button}>Review source data</Link></nav>
     <header className="mt-7"><p className="text-xs font-bold uppercase tracking-widest text-emerald-800">Report analysis</p><h1 className="mt-2 break-words text-3xl font-semibold">{snapshot?.report.name ?? "Analysis"}</h1></header>
-    {phase === "auth" ? <p role="alert" className="mt-7 rounded-xl border border-amber-300 bg-amber-50 p-5">Authentication required to view analysis.</p> : phase === "missing" ? <p role="alert" className="mt-7 rounded-xl border border-neutral-300 bg-white p-5">The requested report or analysis was not found.</p> : <section className="mt-7 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="analysis-heading">
+    {phase === "auth" ? <p role="alert" className="mt-7 rounded-xl border border-amber-300 bg-amber-50 p-5">Authentication required to view analysis.<SignInLink returnTo={`/reports/${reportId}/analysis`} /></p> : phase === "missing" ? <p role="alert" className="mt-7 rounded-xl border border-neutral-300 bg-white p-5">The requested report or analysis was not found.</p> : <section className="mt-7 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="analysis-heading">
       <h2 id="analysis-heading" className="text-xl font-semibold">Analysis controls and status</h2>
       <div role="status" aria-live="polite" className="mt-4"><p className="font-semibold">{sending ? "Submitting request; awaiting acknowledgement…" : recovering ? "Recovering persisted analysis status…" : job ? states[job.state] : phase === "error" ? "Status unavailable" : snapshot?.report.stage === "analysis_pending" ? "Reconciling current analysis status" : snapshot?.report.stage === "analysis_ready" ? "No current analysis job" : "Analysis blocked"}</p>{job && <p className="mt-1 text-sm">Attempt {job.attempt_count} of 3 · Job <span className="break-all">{job.id}</span></p>}{notice && <p className="mt-2 text-sm">{notice}</p>}</div>
       {job?.failure && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">{analysisFailureMessage(job.failure.code)}</p>}

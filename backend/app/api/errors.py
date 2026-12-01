@@ -24,7 +24,9 @@ class APIError(Exception):
 
 async def api_error_handler(request: Request, error: APIError) -> JSONResponse:
     request_id = request.headers.get("X-Request-ID") or str(uuid4())
-    headers = {"Retry-After": str(error.retry_after)} if error.retry_after is not None else None
+    headers = {"Retry-After": str(error.retry_after)} if error.retry_after is not None else {}
+    if request.url.path.startswith("/api/v1/auth/"):
+        headers["Cache-Control"] = "no-store"
     return JSONResponse(
         status_code=error.status_code,
         headers=headers,

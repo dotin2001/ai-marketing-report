@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from app.core.passwords import validate_password_hash
 
 _FORBIDDEN_MARKERS = ("CHANGE_ME", "REPLACE_ME", "PLACEHOLDER")
 
@@ -42,6 +50,56 @@ class Settings(BaseSettings):
         if os.environ.get("APP_ENV") == "test" and os.environ.get("AI_LOCAL_DISABLE_DOTENV") == "1":
             values.setdefault("_env_file", None)
         super().__init__(**values)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        if isinstance(dotenv_settings, DotEnvSettingsSource):
+            # The shared example also configures Alembic and isolated database tests.
+            # Neither tool URL belongs in the web/worker runtime settings.
+            dotenv_settings.env_vars = {
+                key: value
+                for key, value in dotenv_settings.env_vars.items()
+                if key not in {"MIGRATION_DATABASE_URL", "TEST_DATABASE_URL"}
+            }
+
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
+    auth_mode: Literal["disabled", "local-password"] = Field(
+        default="disabled", validation_alias="AUTH_MODE"
+    )
+    local_auth_username: str | None = Field(default=None, validation_alias="LOCAL_AUTH_USERNAME")
+    local_auth_password_hash: SecretStr | None = Field(
+        default=None, validation_alias="LOCAL_AUTH_PASSWORD_HASH"
+    )
+    auth_allowed_origin: str | None = Field(default=None, validation_alias="AUTH_ALLOWED_ORIGIN")
+
+    @model_validator(mode="after")
+    def validate_local_auth(self) -> Self:
+        if self.auth_mode == "disabled":
+            return self
+        if self.app_env != "local":
+            raise ValueError("AUTH_MODE local-password requires APP_ENV=local")
+        if not self.local_auth_username or not re.fullmatch(
+            r"[A-Za-z0-9._-]{1,100}", self.local_auth_username
+        ):
+            raise ValueError("LOCAL_AUTH_USERNAME must be a valid local username")
+        if self.local_auth_password_hash is None:
+            raise ValueError("LOCAL_AUTH_PASSWORD_HASH is required")
+        validate_password_hash(self.local_auth_password_hash.get_secret_value())
+        origin = self.auth_allowed_origin or ""
+        if not re.fullmatch(r"http://(?:localhost|127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}", origin):
+            raise ValueError("AUTH_ALLOWED_ORIGIN must be an exact loopback HTTP origin with port")
+        port = urlsplit(origin).port
+        if port is None or not 1 <= port <= 65535:
+            raise ValueError("AUTH_ALLOWED_ORIGIN has an invalid port")
+        return self
 
     app_env: Literal["local", "test", "development", "staging", "production"] = Field(
         validation_alias="APP_ENV"

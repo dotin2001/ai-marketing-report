@@ -308,3 +308,88 @@ def test_normal_startup_and_non_test_signal_still_load_dotenv(
 
     assert settings.app_env == "local"
     assert settings.app_host == "dotenv-loaded.example"
+
+
+@pytest.mark.parametrize("unknown_setting", [False, True])
+def test_shared_dotenv_excludes_tool_urls_but_rejects_unknown_settings(
+    valid_settings_data: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    unknown_setting: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _set_environment(monkeypatch, valid_settings_data, exclude={"APP_HOST"})
+    monkeypatch.setenv("APP_ENV", "local")
+    dotenv = (
+        "APP_HOST=dotenv-loaded.example\n"
+        "MIGRATION_DATABASE_URL=postgresql+psycopg://migration-secret@localhost/db\n"
+        "TEST_DATABASE_URL=postgresql+psycopg://test-secret@localhost/db_test\n"
+    )
+    if unknown_setting:
+        dotenv += "UNEXPECTED_SETTING=unknown-secret\n"
+    (tmp_path / ".env").write_text(dotenv, encoding="utf-8")
+
+    if unknown_setting:
+        with pytest.raises(ValidationError) as error:
+            Settings()
+        assert "UNEXPECTED_SETTING" in str(error.value)
+        assert "unknown-secret" not in str(error.value)
+    else:
+        settings = Settings()
+        assert settings.app_host == "dotenv-loaded.example"
+        assert "migration-secret" not in settings.model_dump_json()
+        assert "test-secret" not in settings.model_dump_json()
+        assert not hasattr(settings, "MIGRATION_DATABASE_URL")
+        assert not hasattr(settings, "TEST_DATABASE_URL")
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("APP_ENV", "production"),
+        ("LOCAL_AUTH_USERNAME", "bad username"),
+        ("LOCAL_AUTH_PASSWORD_HASH", "plaintext-secret"),
+        ("AUTH_ALLOWED_ORIGIN", "http://localhost:3000/"),
+        ("AUTH_ALLOWED_ORIGIN", "http://localhost.evil:3000"),
+        ("AUTH_ALLOWED_ORIGIN", "null"),
+        ("AUTH_ALLOWED_ORIGIN", "http://localhost:99999"),
+    ],
+)
+def test_local_auth_configuration_fails_closed(
+    valid_settings_data: dict[str, Any],
+    field: str,
+    value: str,
+) -> None:
+    from tests.unit.auth.support import HASH, ORIGIN
+
+    values = {
+        **valid_settings_data,
+        "APP_ENV": "local",
+        "AUTH_MODE": "local-password",
+        "LOCAL_AUTH_USERNAME": "admin",
+        "LOCAL_AUTH_PASSWORD_HASH": HASH,
+        "AUTH_ALLOWED_ORIGIN": ORIGIN,
+        field: value,
+    }
+    with pytest.raises(ValidationError) as error:
+        build(values)
+    assert "plaintext-secret" not in str(error.value)
+
+
+def test_enabled_auth_requires_each_setting(valid_settings_data: dict[str, Any]) -> None:
+    from tests.unit.auth.support import HASH, ORIGIN, configured
+
+    settings = configured(valid_settings_data)
+    assert settings.auth_mode == "local-password" and HASH not in repr(settings)
+    for field in ("LOCAL_AUTH_USERNAME", "LOCAL_AUTH_PASSWORD_HASH", "AUTH_ALLOWED_ORIGIN"):
+        values = {
+            **valid_settings_data,
+            "APP_ENV": "local",
+            "AUTH_MODE": "local-password",
+            "LOCAL_AUTH_USERNAME": "admin",
+            "LOCAL_AUTH_PASSWORD_HASH": HASH,
+            "AUTH_ALLOWED_ORIGIN": ORIGIN,
+            field: None,
+        }
+        with pytest.raises(ValidationError):
+            build(values)

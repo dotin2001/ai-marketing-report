@@ -702,3 +702,15 @@ Secrets belong in local untracked environment files or a deployment secret manag
 3. Idempotent version creation, job delivery, repeated clicks, and retries.
 4. PDF generation from the exact version snapshot.
 5. The main browser journey from report creation through history and download.
+
+## Local authentication
+
+An optional backend-only local account uses `AUTH_MODE=local-password`,
+`LOCAL_AUTH_USERNAME`, `LOCAL_AUTH_PASSWORD_HASH` and `AUTH_ALLOWED_ORIGIN` with
+`APP_ENV=local`. Default mode is `disabled`. Hash setup is documented in
+`docs/local-development.md`; no plaintext/default credential is shipped. Login,
+session inspection and logout are under `/api/v1/auth`. Authenticated unsafe
+requests require exact Origin plus session-bound `X-CSRF-Token`. Opaque HttpOnly
+cookies refer to revocable Redis sessions; PostgreSQL principal namespace/subject
+uniqueness preserves report ownership across logins. Existing owner checks and
+immutable histories are unchanged. This mode is not available for public deployment.

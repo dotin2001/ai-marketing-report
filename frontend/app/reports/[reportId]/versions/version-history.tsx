@@ -1,4 +1,6 @@
 "use client";
+
+import { SignInLink } from "@/components/sign-in-link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listVersions, versionError, type Page, type VersionSummary } from "@/lib/versions-api";
 import { button, Panel } from "../edit/editor-panels";
@@ -24,6 +26,7 @@ function History({ reportId }: { reportId: string }) {
   useEffect(() => { mounted.current = true; void Promise.resolve().then(() => { if (mounted.current) void load(); }); return () => { mounted.current = false; }; }, [load]);
   return <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-8 sm:px-8">
     <h1 className="text-3xl font-semibold">{denial === 401 ? "Authentication required" : denial === 404 ? "Report not found" : "Version history"}</h1>
+    {denial === 401 && <SignInLink returnTo={`/reports/${reportId}/versions`} />}
     <nav aria-label="History navigation" className="flex flex-wrap gap-3"><a className={button} href={`/reports/${reportId}/edit`}>Back to editor</a><button className={button} disabled={loading} onClick={() => void load()}>Refresh history</button></nav>
     <p role="status" aria-live="polite">{loading ? "Loading version history…" : !denial && !error && !rows.length ? "No saved versions. Save a clean draft as a version in the editor." : `${rows.length} saved versions shown.`}</p>
     {error && <p role="alert">{error} {rows.length > 0 ? "Loaded entries are retained. Retry Load more or Refresh history from the first page." : "Use Refresh history after access or the service is restored."}</p>}

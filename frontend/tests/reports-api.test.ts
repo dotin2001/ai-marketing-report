@@ -51,9 +51,10 @@ describe("report API boundary", () => {
     expect((await createReport(command, "command-123")).id).toBe(summary.id);
     expect(fetcher).toHaveBeenCalledWith("/api/v1/reports", expect.objectContaining({
       method: "POST",
-      headers: expect.objectContaining({ "Idempotency-Key": "command-123" }),
+      headers: expect.any(Headers),
       body: JSON.stringify(command),
     }));
+    expect(fetcher.mock.calls[0][1].headers.get("Idempotency-Key")).toBe("command-123");
     expect((await getReport(summary.id)).objectives).toEqual(["Growth"]);
     expect((await getReport(summary.id)).current_source_id).toBeNull();
   });

@@ -1,5 +1,7 @@
 "use client";
 
+import { SignInLink } from "@/components/sign-in-link";
+
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ReportApiError } from "@/lib/api-client";
@@ -164,7 +166,7 @@ export function ImportReview({ report, source, preview, refreshReport }: { repor
     if (success) await refresh();
   }
 
-  if (inaccessible) return <section className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-5" role="alert">{error?.status === 401 ? "Authentication required to review data." : "The requested source was not found."}</section>;
+  if (inaccessible) return <section className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-5" role="alert">{error?.status === 401 ? "Authentication required to review data." : "The requested source was not found."}{error?.status === 401 && <SignInLink returnTo={`/reports/${report.id}/import`} />}</section>;
   const explanation = dirty ? "Save your mapping before validation and confirmation." : !validation ? "Validate the saved revision to review normalized data." : validation.confirmation_blocked ? "Blocking errors must be resolved before confirmation." : warnings.length !== acknowledged.length ? "Acknowledge every current warning before confirmation." : needsRead || recovery ? "Recover saved mapping state before continuing." : retryConfirmation ? "Retry the unchanged confirmation command to recover its outcome." : "Review the normalized sample, then explicitly confirm this revision.";
   const mappingError = error?.details.some((d) => d.path.includes("mappings"));
   return <section className="mt-8 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="review-heading">
