@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from pypdf import PdfWriter
 from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.api.version_schemas import CreatePdfExportRequest, RetryPdfExportRequest
 from app.db.models import PdfExport, PdfExportAttempt, Principal, Report, ReportDraft, ReportVersion
@@ -19,12 +19,13 @@ from app.db.repositories import (
     ConcurrencyConflict,
     IdempotencyConflict,
     claim_pdf_export,
+    create_pdf_export,
     create_report_version,
     fail_pdf_export,
     report_snapshot_identity,
 )
 from app.domain.assets import AssetServices, ExportNotReady, ResourceNotFound
-from app.domain.pdf_exports import PdfExportServices
+from app.domain.pdf_exports import PdfExportServices, _detail
 from app.domain.reports import InvalidCursor
 from app.domain.version_service import VersionServices
 from app.jobs.pdf_worker import execute_pdf, fail_stale_running_pdf
@@ -76,6 +77,46 @@ async def _version(
     )
     await db_session.flush()
     return owner, report, draft, version
+
+
+@pytest.mark.asyncio
+async def test_detail_refreshes_stale_export_before_reading_attempts(
+    concurrent_engine: AsyncEngine,
+) -> None:
+    sessions = async_sessionmaker(concurrent_engine, expire_on_commit=False)
+    async with sessions() as seed, seed.begin():
+        owner, report, _draft, version = await _version(seed)
+        export = await create_pdf_export(
+            seed,
+            owner_id=owner.id,
+            report_id=report.id,
+            version_id=version.id,
+            input_identity=sha256(version.snapshot_identity + b"report-v1").digest(),
+        )
+        export_id = export.id
+
+    async with sessions() as reader:
+        stale = await reader.get(PdfExport, export_id)
+        assert stale is not None and stale.state == "queued"
+        async with sessions() as worker, worker.begin():
+            assert await claim_pdf_export(
+                worker, owner_id=owner.id, report_id=report.id, export_id=export_id
+            )
+            await fail_pdf_export(
+                worker,
+                owner_id=owner.id,
+                report_id=report.id,
+                export_id=export_id,
+                expected_attempt_count=1,
+                failure_code="render_failed",
+                failure_message="The report PDF could not be rendered.",
+                retryable=True,
+            )
+        detail = await _detail(reader, stale)
+        assert detail.state == "failed"
+        assert detail.attempt_count == 1
+        assert [attempt.state for attempt in detail.attempts] == ["failed"]
+        assert detail.failure is not None and detail.failure.code == "render_failed"
 
 
 @pytest.mark.asyncio

@@ -213,6 +213,7 @@ async def test_receipt_failure_rolls_back_version_and_sequence(
     owner, report, draft = await confirmed_text_report(db_session)
     service = service_for(db_session)
     original = repositories.finalize_idempotency
+    receipt_count = await db_session.scalar(select(func.count()).select_from(IdempotencyRecord))
 
     async def fail(*args: object, **kwargs: object) -> None:
         raise RuntimeError("injected persistence failure")
@@ -223,7 +224,10 @@ async def test_receipt_failure_rolls_back_version_and_sequence(
             await service.create(owner.id, report.id, draft.id, 1, "rollback")
     assert repositories.finalize_idempotency is original
     assert await db_session.scalar(select(func.count()).select_from(ReportVersion)) == 0
-    assert await db_session.scalar(select(func.count()).select_from(IdempotencyRecord)) == 0
+    assert (
+        await db_session.scalar(select(func.count()).select_from(IdempotencyRecord))
+        == receipt_count
+    )
     result, _ = await service.create(owner.id, report.id, draft.id, 1, "rollback")
     assert result.data.version_number == 1 and result.creation.outcome == "created"
 
@@ -300,12 +304,16 @@ async def wait_for_database_lock(sessions: async_sessionmaker[AsyncSession]) -> 
     async with sessions() as observer:
         async with asyncio.timeout(5):
             # PostgreSQL provides the wait signal; an asyncio Event cannot observe it.
-            while not await observer.scalar(  # noqa: ASYNC110
-                text(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-                    "WHERE datname = current_database() AND wait_event_type = 'Lock')"
-                )
-            ):
+            while True:
+                # Each poll must observe current activity, not the transaction's cached snapshot.
+                await observer.execute(text("SELECT pg_stat_clear_snapshot()"))
+                if await observer.scalar(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock')"
+                    )
+                ):
+                    return
                 await asyncio.sleep(0.01)
 
 

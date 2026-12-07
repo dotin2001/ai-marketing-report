@@ -50,9 +50,9 @@ export function validateContractTexts({ backendConfig, backendExample, compose, 
 
   const frontendKeys = environmentKeys(frontendExample);
   assert.deepEqual(
-    [...frontendKeys],
-    ["NEXT_PUBLIC_API_BASE_URL"],
-    "frontend may expose only NEXT_PUBLIC_API_BASE_URL",
+    [...frontendKeys].sort(),
+    ["NEXT_PUBLIC_API_BASE_URL", "NEXT_PUBLIC_SOURCE_CSV_MAX_BYTES", "NEXT_PUBLIC_SOURCE_TEXT_MAX_BYTES"].sort(),
+    "frontend may expose only the API base URL and approved public source byte limits",
   );
   for (const key of frontendKeys) {
     assert.doesNotMatch(key, secretNamePattern, `frontend example exposes server secret ${key}`);

@@ -1,6 +1,6 @@
 # Local development
 
-This guide starts the foundation only: PostgreSQL, Redis, SeaweedFS, the FastAPI health service, and the Next.js setup page. It does not create product tables, queues, reports, or cloud resources.
+This guide runs the local application: PostgreSQL, Redis, SeaweedFS, FastAPI, the Next.js frontend, and the Celery worker. Apply Alembic migrations for product tables and configure local password sign-in before using reports. Live AI analysis also requires an accessible OpenAI API model and available API credits.
 
 ## Supported toolchain
 
@@ -28,6 +28,10 @@ Replace every `CHANGE_ME` value in `infra/.env` and `backend/.env`. Use local-on
 The infrastructure process consumes `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, `REDIS_PASSWORD`, `REDIS_PORT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_REGION`, `S3_API_PORT`, and `S3_CONSOLE_PORT`.
 
 The backend consumes `APP_ENV`, `APP_HOST`, `APP_PORT`, `HEALTH_CHECK_TIMEOUT_SECONDS`, `LOG_LEVEL`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`, `REDIS_PASSWORD`, `REDIS_URL`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_USE_SSL`, `SOURCE_CSV_MAX_BYTES`, `SOURCE_TEXT_MAX_BYTES`, `GENERATED_PDF_MAX_BYTES`, and `OBJECT_STORAGE_TIMEOUT_SECONDS`. For local development, `DATABASE_URL` uses `postgresql+psycopg://`, `REDIS_URL` uses `redis://`, `S3_ENDPOINT_URL` is the loopback SeaweedFS S3 URL, and `S3_USE_SSL=false`. The byte settings are strict positive ceilings for accepted sources and generated PDF content; the timeout is a positive, at-most-60-second bound applied to object-storage connect and read operations.
+
+Configure backend-only `OPENAI_API_KEY`, `OPENAI_MODEL`, and `OPENAI_TIMEOUT_SECONDS` for live analysis. `ANALYSIS_PUBLISH_TIMEOUT_SECONDS` bounds queue publication; `ANALYSIS_TASK_TIME_LIMIT_SECONDS` bounds a worker task; and `ANALYSIS_STALE_RUNNING_SECONDS` controls stale-run detection. The stale threshold must exceed the task limit, and the OpenAI timeout must be more than five seconds below that limit. PDF tasks use `PDF_TASK_TIME_LIMIT_SECONDS` and `PDF_STALE_RUNNING_SECONDS`; their stale threshold must also exceed their task limit. Keep the defaults in `backend/.env.example` unless your runtime needs different bounds.
+
+`SOURCE_CSV_MAX_RECORDS` limits parsed records. `SOURCE_PREVIEW_MAX_ROWS`, `SOURCE_PREVIEW_MAX_TEXT_CHARS`, `SOURCE_PREVIEW_MAX_CELL_CHARS`, and `SOURCE_PREVIEW_MAX_RESPONSE_BYTES` bound untrusted previews. Set `REPORT_CURSOR_SIGNING_KEY` to a local random secret of at least 32 bytes for signed report-list cursors. Keep these server settings out of frontend configuration.
 
 Migration commands read the server-only `MIGRATION_DATABASE_URL`. PostgreSQL integration tests read the server-only `TEST_DATABASE_URL`; it must name a separate database ending in `_test`, use an approved local or CI host, differ from `DATABASE_URL`, and be used only with `APP_ENV=test`. Neither variable is loaded by the web-process `Settings` model or exposed to the frontend.
 
@@ -62,7 +66,7 @@ Set `PDF_RENDER_TIMEOUT_SECONDS` (default `30`, allowed `0 < value <= 120`) and
 the Playwright-managed browser is not used. The renderer loads only its packaged
 font and static template; it does not request remote assets or read live report data.
 
-## Start the foundation
+## Start the local application
 
 Start in this order from separate terminals where indicated:
 
@@ -84,6 +88,22 @@ Start in this order from separate terminals where indicated:
    ```sh
    npm --prefix frontend run dev
    ```
+
+4. Start the Celery worker in another terminal for analysis and PDF jobs.
+
+   ```sh
+   uv --directory backend run celery -A app.jobs.worker_entry:celery_app worker --loglevel=info
+   ```
+
+   For a single-process local worker (the mode verified on macOS), append `--pool=solo`.
+
+Apply product migrations before signing in or creating reports:
+
+```sh
+uv --directory backend run --env-file .env alembic upgrade head
+```
+
+Next.js explicitly allows development resources from `127.0.0.1` through `allowedDevOrigins` in `frontend/next.config.ts`. This lets hot reload use the same browser hostname required by the default local authentication origin.
 
 Default local endpoints are:
 
@@ -189,7 +209,7 @@ Both live checks require `infra/.env` and use only local credentials and service
 
 ## Ordinary shutdown
 
-Stop the frontend and backend with `Ctrl-C`, then stop containers without removing data:
+Stop the frontend, backend, and worker with `Ctrl-C`, then stop containers without removing data:
 
 ```sh
 npm run infra:down
@@ -202,6 +222,8 @@ The next `npm run infra:up` reuses the project-scoped volumes.
 - A setting-specific startup error means a required key is missing, malformed, or still contains `CHANGE_ME`. Compare the local file with its committed example; do not paste secret values into issue reports.
 - A port allocation error means another local process owns the selected loopback port. Change the relevant host port in `infra/.env` and its corresponding backend URL.
 - If Docker uses a non-default context, select it before running npm commands, for example `docker context use desktop-linux`, or prefix the command with `DOCKER_CONTEXT=desktop-linux`.
+- Restart FastAPI after changing the local username or password hash; settings are loaded at startup. Sign in with the original password used to generate the hash, not the hash itself.
+- If live AI analysis fails while dependencies are healthy, verify that `OPENAI_MODEL` is an API model accessible to the configured key and that its API account has available credits. A ChatGPT model label may not be a valid API model identifier. Local login and PDF rendering do not validate OpenAI credits. Keep provider response details and API credentials out of issue reports.
 - If readiness names `postgresql`, `redis`, or `object_storage` as unavailable, inspect only that service with `docker compose -p mkt-rp-assistant --env-file infra/.env -f infra/compose.yaml ps` and `docker compose -p mkt-rp-assistant --env-file infra/.env -f infra/compose.yaml logs SERVICE_NAME`. Logs may contain local operational data; do not publish them without review.
 - A storage timeout, integrity failure, or live-test error should be reported with only its stable category and correlation ID. Never paste credentials, signed requests, bucket names, internal keys, provider response bodies, original filenames, or customer bytes into logs or issue reports.
 - `infra:down` on early Compose v2 releases may require exporting the infra settings into the command environment. The automated live verifiers handle this compatibility case without printing values.

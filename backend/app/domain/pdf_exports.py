@@ -83,6 +83,21 @@ def _summary(export: PdfExport) -> PdfExportSummary:
 
 
 async def _detail(session: AsyncSession, export: PdfExport) -> PdfExportDetail:
+    # A worker may have advanced the export after the caller loaded it. Refresh
+    # under its row lock so the summary and attempts describe one persisted state.
+    export = (
+        await session.scalars(
+            select(PdfExport)
+            .where(
+                PdfExport.id == export.id,
+                PdfExport.owner_id == export.owner_id,
+                PdfExport.report_id == export.report_id,
+                PdfExport.version_id == export.version_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).one()
     attempts = list(
         (
             await session.scalars(
