@@ -1,0 +1,21 @@
+## 1. Backend API contract
+
+- [x] 1.1 Define strict multipart/options and `IntakePreview` Pydantic contracts, register authenticated `/api/v1/analysis-intake/preview`, and reuse existing Origin/CSRF/error handling; verify `tests/contract/api/test_analysis_intake_routes.py` covers missing/blank/oversized request, exact internal-whitespace preservation, missing/multiple file, duplicate/unknown fields, strict options, unauthorized/CSRF failures and runtime OpenAPI agreement. Transfers parent task 2.1.
+- [x] 1.2 Add bounded stateless orchestration with `parse_csv` and existing CSV/preview limits; verify the contract suite covers malformed quotes, unsupported media/encoding, NUL, header-only CSV, byte/record limits and temporary-upload cleanup under success, envelope/parser, processing and response failures, with no report/source/configuration/validation/dataset/metric/job/version or object-storage creation. Transfers parent task 2.2.
+
+## 2. Deterministic processing and evidence
+
+- [x] 2.1 Add canonical-header/ordinal mapping and clarification helpers; verify `tests/unit/processing/test_analysis_intake.py` covers trimming/case normalization, duplicate and unknown headers, duplicate field/ordinal selection, missing dimensions/measures and explicit empty override without first-column/alias guessing. Transfers parent task 2.3.
+- [x] 2.2 Derive request-based name and full-record min/max date period using existing normalization and final `process_csv`; verify unit cases cover name bounds, full accepted request preservation, ISO and explicit slash formats, invalid/missing dates outside the sample, explicit owner period/out-of-period errors and absence of date/locale/filename/current-date fallback. Transfers parent task 2.4.
+- [x] 2.3 Assemble located safe questions, unconfirmed status, full-data validation counts/issues and bounded raw/normalized previews under one serialized envelope budget; verify mapped blank versus absent measure, genuine zero, retained duplicate rows, unknown columns, mixed currencies, unsupported units, header-only prerequisites and response overflow cannot become clean/confirmed evidence or preflight metrics. Transfers parent task 2.5.
+
+## 3. Persisted confirmation compatibility and documentation
+
+- [x] 3.1 Add `tests/integration/db/test_analysis_intake_flow.py` exercising preflight followed by existing create/upload/configuration/validation/confirmation services with deterministic fake storage and PostgreSQL; verify unchanged checksum/full request, one owner report/session, no metrics before explicit confirmation, exact revision/all warning acknowledgement, dataset/metric identities, absent-measure unavailable outcomes, stale confirmation and safe foreign/removed access. Transfers parent task 2.6.
+- [x] 3.2 Update backend-facing API documentation and `docs/local-development.md` with schemas, 2,000-character request limit, multipart/error examples, no-persistence boundary and authorized handoff identities; verify examples against runtime OpenAPI/tests and ensure no migration, new secret or environment variable is introduced. Transfers parent task 2.7. Leave the frontend journey/status rewrite for the dependent frontend change.
+
+## 4. Backend verification and dependent-stage handoff
+
+- [x] 4.1 Run design Required Verification commands 1–3 in order, using isolated safety-validated PostgreSQL configuration for command 2; verify narrow processing/API tests, PostgreSQL confirmation/ownership suites and backend format/lint/typecheck/unit/import checks pass and record exact evidence or blockers. Transfers parent task 2.8; no frontend work starts before backend verification.
+- [x] 4.2 Run design Required Verification commands 4–5 and record strict focused/parent OpenSpec validation results; verify parent tasks 2.1–2.8 are updated only for delivered and tested behavior, list every unrun check and identify remaining frontend/browser acceptance rather than marking the eight issue criteria complete.
+- [x] 4.3 After verified backend delivery, prepare the separately reviewed dependent frontend change referencing the parent contract and stabilized runtime preflight models; verify it transfers parent tasks 3.1–3.8 and 4.1–4.3 without reducing requirements, and leave frontend implementation pending its approval.

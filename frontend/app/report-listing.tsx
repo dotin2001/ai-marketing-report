@@ -34,7 +34,8 @@ function ReportCard({ report, onRemove }: { report: ReportSummary; onRemove: (re
   );
 }
 
-export function ReportListing({ createdId }: { createdId?: string }) {
+export function ReportListing({ createdId, secondary = false }: { createdId?: string; secondary?: boolean }) {
+  const Heading = secondary ? "h2" : "h1";
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [createdReport, setCreatedReport] = useState<ReportSummary | null>(null);
   const [initialState, setInitialState] = useState<InitialState>("loading");
@@ -166,7 +167,7 @@ export function ReportListing({ createdId }: { createdId?: string }) {
       <header className="flex flex-col gap-5 border-b border-neutral-200 pb-8 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--accent)]">Workspace</p>
-          <h1 ref={heading} tabIndex={-1} className="mt-2 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">Your reports</h1>
+          <Heading ref={heading} tabIndex={-1} className="mt-2 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">Your reports</Heading>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-600 sm:text-base">Keep every reporting period organized, from first draft to saved version.</p>
         </div>
         <Link href="/reports/new" className={createLinkClasses}><Plus size={18} aria-hidden="true" /> New report</Link>

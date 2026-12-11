@@ -21,13 +21,14 @@ function suggestions(preview: SourcePreview): ImportSettings {
   }) };
 }
 function matches(validation: ImportValidation, saved: ImportConfiguration | null, source: SourceDetail, report: ReportDetail): boolean {
-  return report.current_source_id === source.id && !!saved && validation.configuration_id === saved.id && validation.revision === saved.revision && validation.source_id === source.id && validation.source_checksum_sha256 === source.checksum_sha256 && validation.normalization_policy_version === saved.normalization_policy_version && validation.period_start === report.period.start_date && validation.period_end === report.period.end_date;
+  return source.report_id === report.id && report.current_source_id === source.id && !!saved && saved.report_id === report.id && saved.source_id === source.id && validation.report_id === report.id && validation.configuration_id === saved.id && validation.revision === saved.revision && validation.source_id === source.id && validation.source_checksum_sha256 === source.checksum_sha256 && validation.normalization_policy_version === saved.normalization_policy_version && validation.period_start === report.period.start_date && validation.period_end === report.period.end_date;
 }
-function Summary({ confirmed }: { confirmed: ConfirmedImport }) {
-  return <div className="mt-5 rounded-xl border border-emerald-300 bg-emerald-50 p-4" role="status"><h3 className="font-semibold">Reviewed data confirmed</h3><dl className="mt-2 space-y-1 break-all text-sm"><div><dt className="inline font-semibold">Dataset: </dt><dd className="inline">{confirmed.dataset_id}</dd></div><div><dt className="inline font-semibold">Metric set: </dt><dd className="inline">{confirmed.metric_result_set_id ?? "Unavailable"}</dd></div><div><dt className="inline font-semibold">Canonical identity: </dt><dd className="inline">{confirmed.canonical_data_identity}</dd></div></dl><p className="mt-2 text-sm">Revision {confirmed.revision} · {confirmed.accepted_row_count} accepted · {confirmed.rejected_row_count} rejected. {confirmed.row_count_explanation}</p><p className="mt-1 text-sm">Period {confirmed.period_start} to {confirmed.period_end} · {confirmed.normalization_policy_version}. Analysis is requested separately.</p><Link href={`/reports/${encodeURIComponent(confirmed.report_id)}/analysis`} className={`${action} mt-3 inline-flex items-center`}>Analysis</Link></div>;
+function Summary({ confirmed, analysisLinkLabel }: { confirmed: ConfirmedImport; analysisLinkLabel: string }) {
+  return <div className="mt-5 rounded-xl border border-emerald-300 bg-emerald-50 p-4" role="status"><h3 className="font-semibold">Reviewed data confirmed</h3><dl className="mt-2 space-y-1 break-all text-sm"><div><dt className="inline font-semibold">Dataset: </dt><dd className="inline">{confirmed.dataset_id}</dd></div><div><dt className="inline font-semibold">Metric set: </dt><dd className="inline">{confirmed.metric_result_set_id ?? "Unavailable"}</dd></div><div><dt className="inline font-semibold">Canonical identity: </dt><dd className="inline">{confirmed.canonical_data_identity}</dd></div></dl><p className="mt-2 text-sm">Revision {confirmed.revision} · {confirmed.accepted_row_count} accepted · {confirmed.rejected_row_count} rejected. {confirmed.row_count_explanation}</p><p className="mt-1 text-sm">Period {confirmed.period_start} to {confirmed.period_end} · {confirmed.normalization_policy_version}. Analysis is requested separately.</p><Link href={`/reports/${encodeURIComponent(confirmed.report_id)}/analysis`} className={`${action} mt-3 inline-flex items-center`}>{analysisLinkLabel}</Link></div>;
 }
 
-export function ImportReview({ report, source, preview, refreshReport }: { report: ReportDetail; source: SourceDetail; preview: SourcePreview; refreshReport: () => Promise<ReportDetail> }) {
+export function ImportReview({ report, source, preview, refreshReport, initialReview, analysisLinkLabel = "Analysis" }: { report: ReportDetail; source: SourceDetail; preview: SourcePreview; refreshReport: () => Promise<ReportDetail>; initialReview?: { configuration: ImportConfiguration; validation: ImportValidation }; analysisLinkLabel?: string }) {
+  const initial = useRef(initialReview);
   const [saved, setSaved] = useState<ImportConfiguration | null>(null);
   const [form, setForm] = useState<ImportSettings>(() => suggestions(preview));
   const [loading, setLoading] = useState(true);
@@ -75,6 +76,9 @@ export function ImportReview({ report, source, preview, refreshReport }: { repor
       if (!mounted.current || token !== sequence.current) return;
       setSaved(current); setConfirmed(current?.confirmed_import ?? null);
       if (generation.current === capturedGeneration && capturedGeneration === 0) { const next = current ?? suggestions(preview); setForm(next); }
+      const seed = initial.current;
+      if (seed && generation.current === capturedGeneration && capturedGeneration === 0 && current && !current.confirmed_import && current.id === seed.configuration.id && fingerprint(current) === fingerprint(seed.configuration) && matches(seed.validation, current, source, report)) setValidation(seed.validation);
+      initial.current = undefined;
       setLoading(false);
     }).catch((cause) => { if (mounted.current && token === sequence.current) { failure(cause); setLoading(false); setNeedsRead(true); } });
     return () => { mounted.current = false; };
@@ -187,7 +191,7 @@ export function ImportReview({ report, source, preview, refreshReport }: { repor
     </div>}
     <p id="confirm-explanation" className="mt-5 text-sm text-neutral-700">{explanation}</p><button className={`${control} mt-3 bg-[var(--accent)] font-semibold text-white hover:bg-emerald-800`} aria-describedby="confirm-explanation" disabled={!eligible} onClick={() => void confirm()}>Confirm reviewed data</button>
     {retryConfirmation && <button className={`${action} ml-3 mt-3`} disabled={!!busy} onClick={() => void confirm()}>Retry unchanged confirmation</button>}
-    {confirmed && <><Summary confirmed={confirmed} />{dirty && <p className="mt-2 text-sm">This persisted confirmation describes the saved mapping; your proposed edits are unsaved.</p>}</>}
+    {confirmed && <><Summary confirmed={confirmed} analysisLinkLabel={analysisLinkLabel} />{dirty && <p className="mt-2 text-sm">This persisted confirmation describes the saved mapping; your proposed edits are unsaved.</p>}</>}
     {refreshFailed && <div role="alert" className="mt-3"><p>Confirmation was accepted, but persisted state could not be refreshed.</p><button className={`${action} mt-2`} disabled={!!busy} onClick={() => void refresh()}>Retry state refresh</button></div>}
   </section>;
 }

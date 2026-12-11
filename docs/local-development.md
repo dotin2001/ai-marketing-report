@@ -163,6 +163,64 @@ The database integration suites require PostgreSQL only. They do not contact Red
 
 ## Verification
 
+The backend's stateless CSV/request preflight is documented in
+[Analysis intake preflight](analysis-intake-api.md). It adds
+`POST /api/v1/analysis-intake/preview`, accepts one CSV and a nonblank request of at
+most 2,000 Unicode characters, and creates no durable input or background work.
+Existing source limits, session authentication and Origin/CSRF checks apply;
+there is no migration, new secret or new environment variable. Persisted data
+review and explicit confirmation remain required before metrics/analysis.
+
+The authenticated home now leads with one CSV and an analysis request. Analyze
+performs only preflight; inspect the derived report metadata and questions, then
+explicitly Continue to data review. The existing persisted review controls require
+exact-revision confirmation and every warning acknowledgement. Continue to analysis
+then opens the existing controls; a second explicit Analyze starts AI work. Existing
+reports and `/reports/new` remain available as secondary/manual paths. Pasted text
+on the manual path remains unvalidated claims, not a confirmed CSV dataset.
+
+After durable intake starts, inputs lock to the captured File/request/settings.
+Retry prepared intake keeps completed steps and each unchanged command/key. After
+an uncertain mapping save it reads current saved state before another write. A
+conflict requires opening the existing report or explicitly starting a new intake;
+partial reports are retained. For expired authentication, sign in in another tab,
+Check session, then explicitly retry. No write occurs automatically on sign-in,
+render, polling or reload. A reload loses in-memory File/key state: reopen the
+partial report's import path rather than expecting automatic resumption.
+
+Issue 2 handoff uses the report UUID as session ID and the complete accepted request
+as initial objective. Source/checksum, dataset/canonical identity, metrics,
+objectives revision, active draft ID/revision and job state come from current
+owner-authorized reads. Full cross-reload/session recovery remains Issue 3.
+
+Run its focused processing/API suite before stage verification:
+
+```sh
+uv --cache-dir backend/.uv-cache --directory backend run pytest tests/unit/processing/test_analysis_intake.py tests/contract/api/test_analysis_intake_routes.py tests/unit/processing/test_csv_import.py tests/unit/processing/test_normalization.py tests/unit/processing/test_kpi_calculation.py
+```
+
+With the isolated PostgreSQL configuration above, also run:
+
+```sh
+uv --cache-dir backend/.uv-cache --directory backend run pytest -m postgres tests/integration/db/test_analysis_intake_flow.py tests/integration/db/test_import_review_service.py tests/integration/processing/test_confirmed_import.py
+npm run backend:check
+```
+
+For the entry UI, run focused checks before the complete frontend stage:
+
+```sh
+npm --prefix frontend test -- tests/analysis-intake.test.tsx tests/analysis-intake-api.test.ts tests/import-review.test.tsx tests/report-analysis.test.tsx
+npm run frontend:check
+```
+
+With the isolated PostgreSQL configuration and migrations above, run both browser
+suites. They use deterministic storage/AI adapters; no live provider is needed:
+
+```sh
+npm --prefix frontend run test:browser -- --config playwright.auth.config.ts
+npm --prefix frontend run test:browser
+```
+
 Frontend, environment-contract, and repository workflow checks do not need external accounts:
 
 ```sh

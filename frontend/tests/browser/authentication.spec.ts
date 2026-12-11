@@ -52,3 +52,95 @@ test("narrow keyboard sign-in rejects hostile return routes and duplicate submis
   expect(page.url()).toBe("http://127.0.0.1:3031/"); expect(submissions).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+const intakeCSV = "date,campaign_name,currency,impressions,clicks,spend,leads,notes\n2026-01-01,A,USD,100,0,0.10,0,<script>window.sourceExecuted=true</script>\n2026-01-02,B,USD,200,2,0.20,1,=SUM(1)\n";
+
+async function signIn(page: import("@playwright/test").Page) {
+  await page.goto("/login");
+  await page.getByLabel("Username", { exact: true }).fill("admin");
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your data. Your question." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Analyze", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Analyze", exact: true })).not.toHaveCSS("background-color", "rgb(255, 255, 255)");
+}
+
+test("CSV/request entry preserves one intent through lost upload, explicit confirmation and analysis handoff", async ({ page }) => {
+  const errors: string[] = [], creates: string[] = [], jobs: string[] = [], keys: string[] = [], sourceIDs: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", message => { if (["error", "warning"].includes(message.type()) && !/Failed to load resource: net::ERR_FAILED/.test(message.text())) errors.push(message.text()); });
+  page.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/v1/reports") creates.push(r.url()); if (r.method() === "POST" && /\/(analysis-jobs|versions|pdf-exports)(?:\?|$)/.test(r.url())) jobs.push(r.url()); });
+  await signIn(page);
+  const objective = "Explain  acquisition\nwithout inventing missing figures";
+  await page.getByLabel("CSV file", { exact: true }).setInputFiles({ name: "campaigns.csv", mimeType: "text/csv", buffer: Buffer.from(intakeCSV) });
+  await page.getByLabel("Analysis request", { exact: true }).fill(objective);
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Preview and clarify data" })).toBeVisible();
+  await expect(page.getByText("Derived from all CSV dates", { exact: true })).toBeVisible();
+  await expect(page.getByText("<script>window.sourceExecuted=true</script>", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => Object.hasOwn(window, "sourceExecuted"))).toBe(false);
+  expect(creates).toHaveLength(0); expect(jobs).toHaveLength(0);
+  await page.screenshot({ path: "/tmp/mra-intake-desktop.png", fullPage: false });
+  let lose = true, reportId = "";
+  await page.route("**/api/v1/reports/*/sources/csv", async route => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    reportId = new URL(route.request().url()).pathname.split("/")[4];
+    const response = await route.fetch();
+    sourceIDs.push((await response.json()).data.id);
+    if (lose) { lose = false; await route.abort("failed"); } else await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Continue to data review", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not connect" })).toBeVisible();
+  await expect(page.getByLabel("Analysis request", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Open the existing report" })).toBeVisible();
+  await page.getByRole("button", { name: "Retry prepared intake", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Full dataset validation", exact: true })).toBeVisible();
+  expect(creates).toHaveLength(1); expect(keys).toHaveLength(2); expect(keys[0]).toBe(keys[1]); expect(sourceIDs[0]).toBe(sourceIDs[1]);
+  await expect(page.getByRole("button", { name: "Confirm reviewed data", exact: true })).toBeDisabled();
+  let detail = (await (await page.request.get(`/api/v1/reports/${reportId}`)).json()).data;
+  expect(detail.current_dataset_id).toBeNull(); expect(detail.current_metric_result_set_id).toBeNull(); expect(detail.objectives).toEqual([objective]);
+  await page.getByRole("checkbox", { name: /Acknowledge unmapped_column/ }).check();
+  await page.getByRole("button", { name: "Confirm reviewed data", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Continue to analysis", exact: true })).toBeVisible();
+  detail = (await (await page.request.get(`/api/v1/reports/${reportId}`)).json()).data;
+  expect(detail.current_dataset_id).toBeTruthy(); expect(detail.current_metric_result_set_id).toBeTruthy(); expect(jobs).toHaveLength(0);
+  await page.getByRole("link", { name: "Continue to analysis", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/reports/${reportId}/analysis$`));
+  await expect(page.getByRole("button", { name: "Analyze", exact: true })).toBeEnabled();
+  expect(jobs).toHaveLength(0); expect(errors).toEqual([]);
+  await expect(page.locator("nextjs-portal").getByText("Runtime Error", { exact: false })).toHaveCount(0);
+});
+
+test("narrow keyboard intake reports invalid CSV and clarifies duplicate mappings and slash dates", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
+  page.on("console", message => { if (["error", "warning"].includes(message.type()) && !(/Failed to load resource/.test(message.text()) && /422/.test(message.text()))) errors.push(message.text()); });
+  await signIn(page);
+  await page.getByLabel("CSV file", { exact: true }).setInputFiles({ name: "bad.csv", mimeType: "text/csv", buffer: Buffer.from('date,currency\n"unclosed') });
+  await page.getByLabel("Analysis request", { exact: true }).fill("Explain campaign performance");
+  await page.getByRole("button", { name: "Analyze", exact: true }).focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "source input is invalid" })).toBeFocused();
+  expect(await page.getByLabel("Analysis request", { exact: true }).inputValue()).toBe("Explain campaign performance");
+  const content = "date,date,campaign_name,currency,clicks\n01/02/2026,02/02/2026,A,USD,0\n";
+  await page.getByLabel("CSV file", { exact: true }).setInputFiles({ name: "ambiguous.csv", mimeType: "text/csv", buffer: Buffer.from(content) });
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await expect(page.getByText("Candidate columns: 0, 1", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue to data review", exact: true })).toHaveCount(0);
+  const mapping = page.getByLabel("Column 0: date", { exact: true });
+  await mapping.focus(); await mapping.selectOption("date");
+  await page.getByRole("button", { name: "Preview corrections", exact: true }).click();
+  await expect(page.getByText("error: ambiguous_date", { exact: true })).toBeVisible();
+  const format = page.getByLabel("Preflight date format", { exact: true }); await format.focus(); await format.selectOption("%d/%m/%Y");
+  await page.getByRole("button", { name: "Preview corrections", exact: true }).focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Continue to data review", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Continue to data review", exact: true }).focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Full dataset validation", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.emulateMedia({ reducedMotion: "reduce" })).toBeUndefined();
+  await page.screenshot({ path: "/tmp/mra-intake-mobile-review.png", fullPage: true });
+  const ack = page.getByRole("checkbox", { name: /Acknowledge unmapped_column/ }); await ack.focus(); await page.keyboard.press("Space");
+  await page.getByRole("button", { name: "Confirm reviewed data", exact: true }).focus(); await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: "Continue to analysis", exact: true }).focus(); await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/analysis$/); await expect(page.getByRole("button", { name: "Analyze", exact: true })).toBeEnabled();
+  expect(errors).toEqual([]);
+});

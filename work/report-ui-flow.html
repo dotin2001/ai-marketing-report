@@ -1,0 +1,69 @@
+<div id="report-ui-flow">
+  <style>
+    #report-ui-flow { color:var(--foreground); }
+    #report-ui-flow ol { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px 32px; }
+    #report-ui-flow li { min-width:0; position:relative; }
+    #report-ui-flow .screen { display:block; width:100%; height:116px; }
+    #report-ui-flow .frame { fill:var(--background); stroke:color-mix(in srgb,var(--foreground) 45%,var(--background)); stroke-width:1; }
+    #report-ui-flow .rule { fill:none; stroke:color-mix(in srgb,var(--foreground) 25%,var(--background)); stroke-width:1; }
+    #report-ui-flow .mark { fill:color-mix(in srgb,var(--foreground) 12%,var(--background)); }
+    #report-ui-flow .cue { fill:var(--foreground); }
+    #report-ui-flow .caption { display:flex; flex-direction:column; gap:4px; }
+    #report-ui-flow .caption strong { font-weight:500; }
+    #report-ui-flow .caption span { color:var(--muted-foreground); }
+    #report-ui-flow .link { position:absolute; width:26px; height:16px; top:50px; right:-29px; color:var(--muted-foreground); }
+    #report-ui-flow .row-end .link { top:auto; bottom:-21px; right:50%; transform:rotate(90deg); }
+    @media(max-width:560px) {
+      #report-ui-flow ol { grid-template-columns:1fr; gap:24px; }
+      #report-ui-flow li { display:grid; grid-template-columns:140px minmax(0,1fr); gap:16px; align-items:center; }
+      #report-ui-flow .screen { height:100px; }
+      #report-ui-flow .link, #report-ui-flow .row-end .link { top:auto; bottom:-19px; left:58px; right:auto; transform:rotate(90deg); }
+    }
+  </style>
+  <ol aria-label="Report screen journey. Read each row from left to right.">
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Sign-in screen with email and password fields"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M70 38H142V51H70ZM70 58H142V71H70Z"/><rect class="cue" x="88" y="80" width="38" height="10"/></svg>
+      <div class="caption"><strong>1. Sign in</strong><span>Email + password → Sign in</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Report listing with report cards and new report action"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M30 48H180V65H30ZM30 73H180V90H30Z"/><rect class="cue" x="139" y="31" width="41" height="9"/></svg>
+      <div class="caption"><strong>2. Your reports</strong><span>New report, or open a report</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li class="row-end">
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Create report form with name, reporting dates, and objectives"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M30 34H180V47H30ZM30 54H100V66H30ZM110 54H180V66H110ZM30 73H180V86H30Z"/><rect class="cue" x="137" y="92" width="43" height="6"/></svg>
+      <div class="caption"><strong>3. Create report</strong><span>Name · period · objectives</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Import screen with source choice, CSV input, and attachment action"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M30 35H98V48H30ZM108 35H180V48H108ZM30 57H180V80H30Z"/><rect class="mark" x="35" y="62" width="55" height="13"/><rect class="cue" x="133" y="88" width="47" height="9"/></svg>
+      <div class="caption"><strong>4. Attach source</strong><span>CSV file → Attach CSV</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Mapping and normalized data review table followed by explicit confirmation"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M30 35H180V74H30ZM30 48H180M30 61H180M80 35V74M130 35V74"/><rect class="mark" x="30" y="35" width="150" height="13"/><path class="rule" d="M32 87L37 92 45 82"/><rect class="cue" x="116" y="84" width="64" height="10"/></svg>
+      <div class="caption"><strong>5. Review &amp; confirm</strong><span>Map → validate → confirm</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li class="row-end">
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Analysis screen with job progress and analyze action"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M42 56H170M30 75H140M30 81H112"/><circle class="cue" cx="42" cy="56" r="5"/><circle class="cue" cx="106" cy="56" r="5"/><circle class="frame" cx="170" cy="56" r="5"/><rect class="cue" x="131" y="89" width="49" height="9"/></svg>
+      <div class="caption"><strong>6. Analyze</strong><span>Queued → running → completed</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Report editor with computed metrics, narrative fields, and chart preview"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M30 35H100V78H30ZM110 35H180V78H110ZM37 44H91M37 53H86M37 62H91M37 71H75"/><rect class="mark" x="118" y="57" width="10" height="15"/><rect class="mark" x="135" y="44" width="10" height="28"/><rect class="mark" x="152" y="50" width="10" height="22"/><rect class="cue" x="126" y="87" width="54" height="10"/></svg>
+      <div class="caption"><strong>7. Review &amp; edit</strong><span>AI reference · charts · Save draft</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="Saved version detail with immutable report and version history"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M68 24V104M30 40H57M30 57H57M30 74H57M82 39H177M82 49H161M82 59H174M82 69H150"/><rect class="cue" x="114" y="84" width="63" height="10"/></svg>
+      <div class="caption"><strong>8. Save version</strong><span>Freeze saved draft · view history</span></div>
+      <svg class="link" aria-hidden="true" fill="none" stroke="currentColor"><path d="M1 8H23M17 2L23 8 17 14"/></svg>
+    </li>
+    <li>
+      <svg class="screen" viewBox="0 0 220 116" role="img" aria-label="PDF export screen showing saved document and download action"><rect class="frame" x="18" y="8" width="174" height="96" rx="3"/><path class="rule" d="M18 24H192M37 34H98V94H37ZM46 45H88M46 53H82M46 65H88M46 73H88M46 81H75M112 42H175M112 53H165M112 65H175"/><rect class="cue" x="112" y="82" width="63" height="12"/></svg>
+      <div class="caption"><strong>9. Export PDF</strong><span>Generate PDF → Download PDF</span></div>
+    </li>
+  </ol>
+</div>

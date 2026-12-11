@@ -52,7 +52,7 @@ export function parseConfiguration(value: unknown): ImportConfiguration | null {
   if (c && (c.configuration_id !== result.id || c.revision !== result.revision || c.report_id !== result.report_id || c.source_id !== result.source_id || c.normalization_policy_version !== result.normalization_policy_version)) throw invalidResponse();
   return result;
 }
-function parsePreview(value: unknown): NormalizedPreview {
+export function parseNormalizedPreview(value: unknown): NormalizedPreview {
   const r = object(value);
   const rows = array(r.rows, (v) => {
     const row = object(v), rawValues = object(row.values);
@@ -75,7 +75,7 @@ export function parseValidation(value: unknown): ImportValidation {
     return { id: uuid(i.id), code, severity: i.severity, message: text(i.message), canonical_field: nullable(i.canonical_field, field), source_column_ordinal: nullable(i.source_column_ordinal, integer), source_record_index: nullable(i.source_record_index, (v) => integer(v, 1)), related_record_index: nullable(i.related_record_index, (v) => integer(v, 1)) };
   });
   unique(issues.map((i) => i.id));
-  const result: ImportValidation = { ...provenance(r), id: uuid(r.id), total_records: integer(r.total_records), accepted_row_count: integer(r.accepted_row_count), rejected_row_count: integer(r.rejected_row_count), row_count_explanation: text(r.row_count_explanation), error_count: integer(r.error_count), warning_count: integer(r.warning_count), confirmation_blocked: bool(r.confirmation_blocked), confirmed: false, preview_identity: nullable(r.preview_identity, digest), normalized_preview: nullable(r.normalized_preview, parsePreview), issues };
+  const result: ImportValidation = { ...provenance(r), id: uuid(r.id), total_records: integer(r.total_records), accepted_row_count: integer(r.accepted_row_count), rejected_row_count: integer(r.rejected_row_count), row_count_explanation: text(r.row_count_explanation), error_count: integer(r.error_count), warning_count: integer(r.warning_count), confirmation_blocked: bool(r.confirmation_blocked), confirmed: false, preview_identity: nullable(r.preview_identity, digest), normalized_preview: nullable(r.normalized_preview, parseNormalizedPreview), issues };
   if (result.error_count !== issues.filter((i) => i.severity === "error").length || result.warning_count !== issues.filter((i) => i.severity === "warning").length || result.accepted_row_count !== 0 || result.rejected_row_count !== (result.error_count ? result.total_records : 0) || result.confirmation_blocked !== (result.error_count > 0) || (result.confirmation_blocked ? result.preview_identity !== null || result.normalized_preview !== null : !result.preview_identity || !result.normalized_preview) || (result.normalized_preview && result.normalized_preview.total_records !== result.total_records)) throw invalidResponse();
   return result;
 }

@@ -46,7 +46,7 @@ function parseSource(value: unknown): SourceDetail {
   };
 }
 
-function parsePreview(value: unknown): SourcePreview {
+export function parseSourcePreview(value: unknown): SourcePreview {
   const item = record(value);
   if (!item || !sourceType(item.source_type) || item.confirmed !== false ||
     item.validation_status !== "unvalidated" || typeof item.truncated !== "boolean" ||
@@ -75,7 +75,7 @@ export async function getSource(reportId: string, sourceId: string): Promise<Sou
 }
 
 export async function getSourcePreview(reportId: string, sourceId: string): Promise<SourcePreview> {
-  return parsePreview(data(await request(`${path(reportId)}/${encodeURIComponent(sourceId)}/preview`)));
+  return parseSourcePreview(data(await request(`${path(reportId)}/${encodeURIComponent(sourceId)}/preview`)));
 }
 
 export async function attachText(reportId: string, content: string, key: string): Promise<SourceDetail> {

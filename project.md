@@ -2,7 +2,7 @@
 
 ## Project Status
 
-The repository is in the requirements-foundation stage. No application code or stage-specific infrastructure has been implemented. Each implementation stage will receive its own focused OpenSpec change rather than one umbrella change for the whole application.
+The repository contains a working Next.js frontend and FastAPI backend with local authentication, preserved source intake, explicit import confirmation, deterministic metrics, persistent analysis jobs, editable drafts, immutable versions and version-bound PDF export. Issue #30 adds a stateless CSV/request preflight and a guided authenticated home entry, delivered as separate backend and frontend OpenSpec changes. Focused unit, PostgreSQL, frontend and browser verification evidence belongs to those changes; file-existence status alone does not prove readiness.
 
 ## Product Goal
 
@@ -10,13 +10,17 @@ Build a web application that turns pasted marketing report content or a CSV uplo
 
 ## MVP User Journey
 
-1. Create a report with a name, reporting period, and analysis objectives.
-2. Paste source content or upload a CSV file while preserving the original input.
-3. Preview the parsed data, map supported columns, normalize values, and resolve blocking validation errors.
-4. Calculate available KPIs in Python and run AI analysis as a background job.
-5. Review metrics, charts, limitations, and AI narrative; edit narrative content and save a mutable draft.
-6. create an immutable version and request PDF generation for that exact version.
-7. Review version history, download completed PDFs, retry failed exports, or create a new draft from an older version.
+1. Sign in and start on home with one CSV and an analysis request (1–2,000 Unicode characters). Existing reports and manual report creation remain secondary paths.
+2. Select Analyze to run stateless preflight only. Inspect suggested mappings, full-file date-derived period, request-derived name, normalization, bounded samples, counts and located questions. Correct settings or replace the file and explicitly preview again; no report, metrics or AI job exists yet.
+3. Select Continue to data review to create one report with the complete accepted request as its initial objective, preserve the unchanged original CSV, save mappings/settings and obtain persisted validation. Derivable metadata needs no separate form. Manual creation still accepts a name, period and objectives; pasted content on that path remains labeled unvalidated claims and does not unlock the CSV analysis flow.
+4. Review the saved exact source/configuration/period revision, normalized sample and every warning. Explicitly confirm reviewed data before canonical dataset and Python KPI results are committed. Preflight evidence never substitutes for persisted confirmation.
+5. Continue to analysis and explicitly select Analyze on the existing controls to run AI interpretation as a background job; follow queued/running/completed/failed states and eligible retries.
+6. Review metrics, charts, limitations and AI reference; copy selected narrative into the draft, edit and Save draft. Save draft does not create an immutable version.
+7. Save version from a clean acknowledged saved draft, then explicitly generate PDF for that exact version. Review history, download completed PDFs, retry eligible failed exports or create a new draft from an older version.
+
+Intake retries preserve frozen command payloads/keys and completed report/source identities. After durable work begins, inputs are locked until explicit restart; partial reports remain accessible and are never silently deleted. Inputs and File remain in memory while the tab stays open. Reload does not resume writes or preserve the File/key state; reopen the partial report's import path. Complete reload/session recovery remains Issue 3.
+
+For Issue 2, session identity is the existing report UUID. The initial request is its full accepted objective, trimming only outer whitespace. Downstream consumers reauthorize and reread source/checksum, confirmed dataset/canonical identity, metric set, objectives revision, active draft ID/revision and persisted job state through existing APIs. This increment introduces no conversational API or separate session table. See `docs/analysis-intake-api.md` for the backend contract.
 
 ## MVP Scope
 

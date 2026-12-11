@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
+from app.api.analysis_intake import router as analysis_intake_router
 from app.api.analysis_jobs import router as analysis_job_router
 from app.api.auth import router as auth_router
 from app.api.datasets import router as dataset_router
@@ -23,6 +24,7 @@ from app.core.config import Settings
 from app.core.health import ResourceProbeProvider
 from app.core.resources import ResourceClients, create_resource_clients
 from app.db.session import create_session_factory
+from app.domain.analysis_intake import AnalysisIntakeService
 from app.domain.analysis_jobs import AnalysisJobServices
 from app.domain.assets import AssetServices
 from app.domain.authentication import AuthenticationService, PrincipalRepository
@@ -48,6 +50,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.analysis_intake_service = AnalysisIntakeService(resolved_settings)
         clients = client_factory(resolved_settings)
         app.state.resource_clients = clients
         app.state.object_storage = S3ObjectStorage(clients.object_storage)
@@ -129,4 +132,5 @@ def create_app(
     application.include_router(source_router)
     application.include_router(dataset_router)
     application.include_router(analysis_job_router)
+    application.include_router(analysis_intake_router)
     return application

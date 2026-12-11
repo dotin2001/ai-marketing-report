@@ -15,8 +15,13 @@ from alembic import command
 from app.core.config import Settings
 from app.db import Base
 from app.db.models import Principal, Report
+from app.domain.assets import AssetServices
 from app.domain.authentication import AuthenticationService, PrincipalRepository
+from app.domain.sources import SourceServices
 from app.main import create_app
+from app.storage.coordinator import StorageCoordinator
+from app.storage.fake import FakeObjectStorage
+from app.storage.keys import TrustedKeyBuilder
 from tests.browser.editor_server import settings, target_url
 from tests.unit.auth.support import MemoryStore, configured
 
@@ -45,6 +50,16 @@ def make_app() -> FastAPI:
                 names = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
                 await conn.execute(text(f"TRUNCATE TABLE {names} CASCADE"))
             sessions = async_sessionmaker(engine, expire_on_commit=False)
+            storage = StorageCoordinator(FakeObjectStorage())
+            keys = TrustedKeyBuilder(environment="test", bucket=resolved.s3_bucket)
+            application.state.source_services = SourceServices(sessions, storage, keys, resolved)
+            application.state.asset_services = AssetServices(
+                sessions=sessions,
+                coordinator=storage,
+                keys=keys,
+                source_csv_max_bytes=resolved.source_csv_max_bytes,
+                generated_pdf_max_bytes=resolved.generated_pdf_max_bytes,
+            )
             principals = PrincipalRepository(sessions)
             store = MemoryStore()
             store.now = time()
