@@ -47,6 +47,22 @@ export interface CreateReportCommand {
   objectives: string[];
 }
 
+export interface ReportRemovalAcknowledgement {
+  report_id: string;
+  removed: true;
+}
+
+export async function removeReport(reportId: string, key: string): Promise<ReportRemovalAcknowledgement> {
+  const envelope = record(await request(`/reports/${encodeURIComponent(reportId)}`, {
+    method: "DELETE", headers: { "Idempotency-Key": key },
+  }));
+  const acknowledgement = record(envelope?.data);
+  if (!acknowledgement || acknowledgement.report_id !== reportId || !uuid(acknowledgement.report_id) || acknowledgement.removed !== true) {
+    throw new ReportApiError(502, "invalid_response", "Removal could not be confirmed. Retry the same request.", true);
+  }
+  return { report_id: acknowledgement.report_id, removed: true };
+}
+
 function string(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }

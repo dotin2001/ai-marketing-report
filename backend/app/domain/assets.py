@@ -342,11 +342,19 @@ class AssetServices:
                 aggregate.source.id,
             )
             filename = aggregate.asset.safe_filename
-        return await self._coordinator.retrieve_verified(
+        verified = await self._coordinator.retrieve_verified(
             expected=metadata,
             safe_filename=filename,
             max_bytes=self._source_csv_max_bytes,
         )
+        try:
+            async with transaction(self._sessions) as session:
+                if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+                    raise ResourceNotFound
+        except BaseException:
+            verified.close()
+            raise
+        return verified
 
     async def retrieve_pdf(
         self,
@@ -376,8 +384,16 @@ class AssetServices:
                 aggregate.export.id,
             )
             filename = aggregate.asset.safe_filename
-        return await self._coordinator.retrieve_verified(
+        verified = await self._coordinator.retrieve_verified(
             expected=metadata,
             safe_filename=filename,
             max_bytes=self._generated_pdf_max_bytes,
         )
+        try:
+            async with transaction(self._sessions) as session:
+                if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+                    raise ResourceNotFound
+        except BaseException:
+            verified.close()
+            raise
+        return verified

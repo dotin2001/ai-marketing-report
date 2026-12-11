@@ -24,6 +24,15 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
+class ReportRemovalAcknowledgement(StrictModel):
+    report_id: UUID
+    removed: Literal[True] = True
+
+
+class ReportRemovalEnvelope(StrictModel):
+    data: ReportRemovalAcknowledgement
+
+
 class Period(StrictModel):
     start_date: date
     end_date: date

@@ -27,6 +27,7 @@ from app.api.report_schemas import (
     Page,
     Period,
     ReportDetail,
+    ReportRemovalAcknowledgement,
     ReportSummary,
     UpdateDraftRequest,
     VersionReference,
@@ -40,6 +41,7 @@ from app.db.models import (
     DraftNarrativeItem,
     DraftObjective,
     MetricResult,
+    PdfExport,
     Report,
     ReportDraft,
     ReportSource,
@@ -52,6 +54,7 @@ from app.db.repositories import (
     create_report,
     finalize_idempotency,
     get_report,
+    get_report_for_removal,
     resolve_idempotency,
     save_draft_objectives,
 )
@@ -63,6 +66,10 @@ CURSOR_ORDER = "created_at:desc,id:desc"
 
 
 class ReportNotFound(Exception):
+    pass
+
+
+class ReportHasActiveJobs(Exception):
     pass
 
 
@@ -90,6 +97,49 @@ class ReportServices:
     def __init__(self, sessions: async_sessionmaker[AsyncSession], cursor_secret: str) -> None:
         self.sessions = sessions
         self.cursor_secret = cursor_secret.encode()
+
+    async def remove(
+        self, owner_id: UUID, report_id: UUID, key: str
+    ) -> tuple[ReportRemovalAcknowledgement, bool]:
+        async with transaction(self.sessions) as session:
+            report = await get_report_for_removal(session, owner_id=owner_id, report_id=report_id)
+            if report is None:
+                raise ReportNotFound
+            validate_idempotency_key(key)
+            record = await resolve_idempotency(
+                session,
+                principal_id=owner_id,
+                operation="remove-report",
+                scope_kind="report",
+                scope_id=report_id,
+                raw_key=key,
+                command_fingerprint=sha256(f"remove-report:{report_id}".encode()).digest(),
+            )
+            replayed = record.result_id is not None
+            if report.removed_at is None:
+                for job_type in (AnalysisJob, PdfExport):
+                    active = await session.scalar(
+                        select(job_type.id)
+                        .where(
+                            job_type.owner_id == owner_id,
+                            job_type.report_id == report_id,
+                            job_type.state.in_(("queued", "running")),
+                        )
+                        .limit(1)
+                    )
+                    if active is not None:
+                        raise ReportHasActiveJobs
+                report.removed_at = datetime.now(UTC)
+            acknowledgement = ReportRemovalAcknowledgement(report_id=report_id)
+            await finalize_idempotency(
+                session,
+                record=record,
+                result_type="report",
+                result_id=report_id,
+                success_status=200,
+                result_snapshot=acknowledgement.model_dump_json(),
+            )
+            return acknowledgement, replayed
 
     def _encode_cursor(self, owner_id: UUID, report: Report) -> str:
         body = {
@@ -398,7 +448,9 @@ class ReportServices:
                 if record.result_type != "report" or record.success_status != 201:
                     raise IdempotencyConflict("idempotency result differs")
                 report = await get_report(session, owner_id=owner_id, report_id=record.result_id)
-                if report is None or record.result_snapshot is None:
+                if report is None:
+                    raise ReportNotFound
+                if record.result_snapshot is None:
                     raise IdempotencyConflict("idempotency result is unavailable")
                 return ReportDetail.model_validate_json(record.result_snapshot), True
             report, _ = await create_report(
@@ -432,7 +484,10 @@ class ReportServices:
     ) -> tuple[list[ReportSummary], Page]:
         boundary = self._decode_cursor(owner_id, cursor) if cursor is not None else None
         async with transaction(self.sessions) as session:
-            query = select(Report).where(Report.owner_id == owner_id)
+            query = select(Report).where(
+                Report.owner_id == owner_id,
+                Report.removed_at.is_(None),
+            )
             if boundary is not None:
                 query = query.where(
                     or_(
@@ -460,7 +515,9 @@ class ReportServices:
         async with transaction(self.sessions) as session:
             report = await session.scalar(
                 select(Report)
-                .where(Report.id == report_id, Report.owner_id == owner_id)
+                .where(
+                    Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None)
+                )
                 .with_for_update()
             )
             if report is None:
@@ -508,7 +565,9 @@ class ReportServices:
         async with transaction(self.sessions) as session:
             report = await session.scalar(
                 select(Report)
-                .where(Report.id == report_id, Report.owner_id == owner_id)
+                .where(
+                    Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None)
+                )
                 .with_for_update()
             )
             if report is None:
@@ -541,7 +600,9 @@ class ReportServices:
         async with transaction(self.sessions) as session:
             report = await session.scalar(
                 select(Report)
-                .where(Report.id == report_id, Report.owner_id == owner_id)
+                .where(
+                    Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None)
+                )
                 .with_for_update()
             )
             if report is None:

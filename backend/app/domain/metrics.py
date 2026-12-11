@@ -28,7 +28,7 @@ async def ensure_current_metrics(
 ) -> MetricResultSet:
     report = await session.scalar(
         select(Report)
-        .where(Report.id == report_id, Report.owner_id == owner_id)
+        .where(Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None))
         .with_for_update()
         .execution_options(populate_existing=True)
     )

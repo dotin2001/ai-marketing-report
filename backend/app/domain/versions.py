@@ -89,6 +89,9 @@ async def save_current_report_version(
     replayed: list[bool] | None = None,
 ) -> ReportVersion:
     """Save one coherent schema 2 snapshot within the caller's transaction."""
+    from app.db.repositories import require_active_report
+
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     fingerprint = sha256(
         json.dumps(
             {
@@ -134,6 +137,7 @@ async def save_current_report_version(
         .where(
             Report.id == report_id,
             Report.owner_id == owner_id,
+            Report.removed_at.is_(None),
         )
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -554,6 +558,9 @@ async def restore_saved_version(
     replayed: list[bool] | None = None,
 ) -> ReportDraft:
     """Copy editable saved fields into a new active draft, with scoped replay."""
+    from app.db.repositories import require_active_report
+
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     fingerprint = sha256(
         json.dumps(
             {

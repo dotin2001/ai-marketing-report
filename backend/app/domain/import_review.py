@@ -32,6 +32,7 @@ from app.db.repositories import (
     create_import_configuration,
     get_import_configuration,
     get_import_validation,
+    get_report,
     get_source,
     persist_import_validation,
 )
@@ -182,11 +183,12 @@ class ImportReviewServices:
         report_id: UUID,
         source_id: UUID,
         *,
-        lock: bool = False,
+        lock: bool = True,
     ) -> tuple[Report, bytes]:
         query = select(Report).where(
             Report.id == report_id,
             Report.owner_id == owner_id,
+            Report.removed_at.is_(None),
             Report.current_source_id == source_id,
         )
         report = await session.scalar(query.with_for_update() if lock else query)
@@ -236,6 +238,8 @@ class ImportReviewServices:
                     session, owner_id, report_id, source_id, lock=True
                 )
             except ResourceNotFound as exc:
+                if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+                    raise ResourceNotFound from None
                 raise ConcurrencyConflict("source changed") from exc
             if current_checksum != checksum:
                 raise ConcurrencyConflict("source changed")
@@ -340,6 +344,8 @@ class ImportReviewServices:
                     session, owner_id, report_id, source_id, lock=True
                 )
             except ResourceNotFound as exc:
+                if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+                    raise ResourceNotFound from None
                 raise ConcurrencyConflict("source changed") from exc
             current = await get_import_configuration(
                 session, owner_id=owner_id, report_id=report_id, source_id=source_id

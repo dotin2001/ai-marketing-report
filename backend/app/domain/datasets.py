@@ -65,6 +65,7 @@ async def commit_confirmed_dataset(
         .where(
             Report.id == report_id,
             Report.owner_id == owner_id,
+            Report.removed_at.is_(None),
         )
         .with_for_update()
     )

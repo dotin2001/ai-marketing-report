@@ -113,7 +113,7 @@ class ImportConfirmationServices:
     async def _authorize_pair(
         self, session: AsyncSession, owner_id: UUID, report_id: UUID, source_id: UUID
     ) -> Report:
-        report = await get_report(session, owner_id=owner_id, report_id=report_id)
+        report = await get_report(session, owner_id=owner_id, report_id=report_id, lock=True)
         source = await get_source(
             session, owner_id=owner_id, report_id=report_id, source_id=source_id
         )
@@ -389,6 +389,7 @@ class ImportConfirmationServices:
         )
         rows = [_to_input(row) for row in result.rows]
         async with transaction(self.sessions) as session:
+            await self._authorize_pair(session, owner_id, report_id, source_id)
             idempotency = await resolve_idempotency(
                 session,
                 principal_id=owner_id,
@@ -402,7 +403,9 @@ class ImportConfirmationServices:
                 return await self.detail(session, owner_id, report_id, idempotency.result_id), True
             report = await session.scalar(
                 select(Report)
-                .where(Report.id == report_id, Report.owner_id == owner_id)
+                .where(
+                    Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None)
+                )
                 .with_for_update()
             )
             if report is None:

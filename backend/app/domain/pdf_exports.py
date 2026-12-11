@@ -163,7 +163,7 @@ class PdfExportServices:
     async def _version(
         self, session: AsyncSession, owner_id: UUID, report_id: UUID, version_id: UUID
     ) -> ReportVersion:
-        if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
             raise ResourceNotFound
         version = await get_version(
             session, owner_id=owner_id, report_id=report_id, version_id=version_id

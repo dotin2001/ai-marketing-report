@@ -129,9 +129,30 @@ async def create_report(
     return report, draft
 
 
-async def get_report(session: AsyncSession, *, owner_id: UUID, report_id: UUID) -> Report | None:
+async def get_report(
+    session: AsyncSession, *, owner_id: UUID, report_id: UUID, lock: bool = True
+) -> Report | None:
+    query = select(Report).where(
+        Report.owner_id == owner_id, Report.id == report_id, Report.removed_at.is_(None)
+    )
+    return await session.scalar(query.with_for_update() if lock else query)
+
+
+async def require_active_report(
+    session: AsyncSession, *, owner_id: UUID, report_id: UUID
+) -> Report:
+    report = await get_report(session, owner_id=owner_id, report_id=report_id, lock=True)
+    if report is None:
+        raise ConcurrencyConflict("report is unavailable")
+    return report
+
+
+async def get_report_for_removal(
+    session: AsyncSession, *, owner_id: UUID, report_id: UUID
+) -> Report | None:
+    """Only removal may lock an owner report including its unavailable marker."""
     return await session.scalar(
-        select(Report).where(Report.owner_id == owner_id, Report.id == report_id)
+        select(Report).where(Report.owner_id == owner_id, Report.id == report_id).with_for_update()
     )
 
 
@@ -144,6 +165,7 @@ async def save_draft_objectives(
     expected_revision: int,
     objectives: Sequence[str],
 ) -> int:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if not objectives or any(not objective.strip() for objective in objectives):
         raise ValueError("at least one non-blank objective is required")
     result = await session.execute(
@@ -192,11 +214,14 @@ async def save_draft_charts(
     expected_revision: int,
     charts: Sequence[ChartSnapshot | dict[str, object]],
 ) -> int:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if len(charts) > 16:
         raise ValueError("at most 16 charts are allowed")
     validated = tuple(ChartSnapshot.model_validate(chart) for chart in charts)
     report = await session.scalar(
-        select(Report).where(Report.id == report_id, Report.owner_id == owner_id).with_for_update()
+        select(Report)
+        .where(Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None))
+        .with_for_update()
     )
     if report is None:
         raise ConcurrencyConflict("report is unavailable")
@@ -279,10 +304,13 @@ async def activate_restored_draft(
     report_id: UUID,
     objectives: Sequence[str],
 ) -> ReportDraft:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if not objectives or any(not objective.strip() for objective in objectives):
         raise ValueError("at least one non-blank objective is required")
     report = await session.scalar(
-        select(Report).where(Report.owner_id == owner_id, Report.id == report_id).with_for_update()
+        select(Report)
+        .where(Report.owner_id == owner_id, Report.removed_at.is_(None), Report.id == report_id)
+        .with_for_update()
     )
     if report is None:
         raise ConcurrencyConflict("report is unavailable")
@@ -319,6 +347,7 @@ async def attach_source(
     source: ReportSource,
     asset: FileAsset | None = None,
 ) -> ReportSource:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if asset is not None:
         if asset.owner_id != owner_id or asset.report_id != report_id:
             raise ConcurrencyConflict("source asset aggregate is unavailable")
@@ -330,7 +359,7 @@ async def attach_source(
     await session.flush()
     changed = await session.execute(
         update(Report)
-        .where(Report.owner_id == owner_id, Report.id == report_id)
+        .where(Report.owner_id == owner_id, Report.removed_at.is_(None), Report.id == report_id)
         .values(
             current_source_id=source.id,
             current_dataset_id=None,
@@ -346,6 +375,8 @@ async def attach_source(
 async def get_source(
     session: AsyncSession, *, owner_id: UUID, report_id: UUID, source_id: UUID
 ) -> ReportSource | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     return await session.scalar(
         select(ReportSource).where(
             ReportSource.owner_id == owner_id,
@@ -362,6 +393,8 @@ async def get_source_asset(
     report_id: UUID,
     source_id: UUID,
 ) -> SourceAssetAggregate | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     row = (
         await session.execute(
             select(ReportSource, FileAsset)
@@ -411,6 +444,7 @@ async def insert_or_load_csv_binding(
     source: ReportSource,
     asset: FileAsset,
 ) -> SourceAssetAggregate:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     existing = await get_source_asset(
         session,
         owner_id=owner_id,
@@ -450,6 +484,7 @@ async def confirm_source_review(
     source_checksum: bytes,
     confirmed_by: UUID,
 ) -> SourceReviewConfirmation:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if confirmed_by != owner_id:
         raise ConcurrencyConflict("source review owner is unavailable")
     source = await session.scalar(
@@ -469,6 +504,7 @@ async def confirm_source_review(
         .where(
             Report.id == report_id,
             Report.owner_id == owner_id,
+            Report.removed_at.is_(None),
             Report.current_source_id == source_id,
         )
         .with_for_update()
@@ -501,6 +537,7 @@ async def append_import_revision(
     mappings: Sequence[tuple[int, str]],
     date_format: str | None = None,
 ) -> int:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     _check_mapping_structure(mappings)
     next_revision = expected_revision + 1
     changed = await session.execute(
@@ -560,6 +597,7 @@ async def create_import_configuration(
     mappings: Sequence[tuple[int, str]],
     date_format: str | None = None,
 ) -> ImportConfiguration:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     _check_mapping_structure(mappings)
     configuration = ImportConfiguration(
         owner_id=owner_id,
@@ -603,6 +641,8 @@ async def get_import_configuration(
     report_id: UUID,
     source_id: UUID,
 ) -> ImportConfiguration | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     return await session.scalar(
         select(ImportConfiguration).where(
             ImportConfiguration.owner_id == owner_id,
@@ -626,6 +666,7 @@ async def persist_import_validation(
     total_records: int,
     issues: Sequence[dict[str, object]],
 ) -> ImportValidation:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     result = ImportValidation(
         owner_id=owner_id,
         report_id=report_id,
@@ -658,6 +699,8 @@ async def get_import_validation(
     report_id: UUID,
     validation_id: UUID,
 ) -> tuple[ImportValidation, list[ImportValidationIssue]] | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     result = await session.scalar(
         select(ImportValidation).where(
             ImportValidation.id == validation_id,
@@ -698,6 +741,7 @@ async def confirm_import_validation(
     period_start: date,
     period_end: date,
 ) -> ConfirmedImport:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if confirmed_by != owner_id:
         raise ConcurrencyConflict("import confirmation owner is unavailable")
     report = await session.scalar(
@@ -705,6 +749,7 @@ async def confirm_import_validation(
         .where(
             Report.id == report_id,
             Report.owner_id == owner_id,
+            Report.removed_at.is_(None),
         )
         .with_for_update()
     )
@@ -806,6 +851,7 @@ async def attach_dataset_and_metrics(
     metric_inputs: Sequence[MetricResultInput] = (),
     metric_currencies: Sequence[MetricResultCurrency] = (),
 ) -> None:
+    await require_active_report(session, owner_id=report.owner_id, report_id=report.id)
     if dataset.owner_id != report.owner_id or dataset.report_id != report.id:
         raise ValueError("dataset aggregate does not match report")
     if len(rows) != dataset.row_count:
@@ -875,6 +921,8 @@ async def claim_analysis_job(
     job_id: UUID,
     expected_attempt_count: int | None = None,
 ) -> bool:
+    if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
+        return False
     async with session.begin_nested():
         job = await session.scalar(
             select(AnalysisJob)
@@ -970,6 +1018,7 @@ async def create_analysis_job(
     objectives_revision: int,
     idempotency: IdempotencyRecord | None = None,
 ) -> AnalysisJob:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if len(semantic_input_identity) != 32:
         raise ValueError("semantic input identity must be SHA-256")
     if idempotency is not None and idempotency.result_id is not None:
@@ -990,6 +1039,7 @@ async def create_analysis_job(
         select(Report)
         .where(
             Report.owner_id == owner_id,
+            Report.removed_at.is_(None),
             Report.id == report_id,
             Report.current_dataset_id == dataset_id,
             Report.current_metric_result_set_id == metric_result_set_id,
@@ -1071,6 +1121,7 @@ async def finish_analysis_job(
     metric_references: Sequence[AnalysisItemMetricReference] = (),
     claim_references: Sequence[AnalysisItemClaimReference] = (),
 ) -> bool:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     async with session.begin_nested():
         job = await session.scalar(
             select(AnalysisJob)
@@ -1103,7 +1154,7 @@ async def finish_analysis_job(
         # complete semantic identity while both aggregate rows are locked.
         report = await session.scalar(
             select(Report)
-            .where(Report.owner_id == owner_id, Report.id == report_id)
+            .where(Report.owner_id == owner_id, Report.removed_at.is_(None), Report.id == report_id)
             .with_for_update()
         )
         active_draft = await session.scalar(
@@ -1203,6 +1254,7 @@ async def fail_analysis_job(
     failure_message: str,
     retryable: bool,
 ) -> None:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     safe_code, safe_message = _sanitized_failure(failure_code, failure_message)
     async with session.begin_nested():
         now = datetime.now(UTC)
@@ -1252,6 +1304,7 @@ async def retry_analysis_job(
     job_id: UUID,
     expected_attempt_count: int,
 ) -> int:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     async with session.begin_nested():
         job = await session.scalar(
             select(AnalysisJob)
@@ -1265,7 +1318,9 @@ async def retry_analysis_job(
         if job is None:
             raise ConcurrencyConflict("analysis retry state or input is stale")
         report = await session.scalar(
-            select(Report).where(Report.owner_id == owner_id, Report.id == report_id)
+            select(Report).where(
+                Report.owner_id == owner_id, Report.removed_at.is_(None), Report.id == report_id
+            )
         )
         draft = await session.scalar(
             select(ReportDraft).where(
@@ -1431,6 +1486,7 @@ async def create_report_version(
     template_version: str,
     idempotency: IdempotencyRecord | None = None,
 ) -> ReportVersion:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     if idempotency is not None and idempotency.result_id is not None:
         if idempotency.result_type != "report_version":
             raise IdempotencyConflict("idempotency result type does not match report version")
@@ -1449,7 +1505,9 @@ async def create_report_version(
     if snapshot_identity != sha256(encoded_snapshot).digest():
         raise ValueError("snapshot identity does not match canonical snapshot bytes")
     report = await session.scalar(
-        select(Report).where(Report.owner_id == owner_id, Report.id == report_id).with_for_update()
+        select(Report)
+        .where(Report.owner_id == owner_id, Report.removed_at.is_(None), Report.id == report_id)
+        .with_for_update()
     )
     draft = await session.scalar(
         select(ReportDraft).where(
@@ -1551,6 +1609,8 @@ def report_snapshot_identity(snapshot: ReportVersionSnapshot | ReportVersionSnap
 async def get_version(
     session: AsyncSession, *, owner_id: UUID, report_id: UUID, version_id: UUID
 ) -> ReportVersion | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     return await session.scalar(
         select(ReportVersion).where(
             ReportVersion.id == version_id,
@@ -1563,6 +1623,8 @@ async def get_version(
 async def list_versions(
     session: AsyncSession, *, owner_id: UUID, report_id: UUID
 ) -> Sequence[ReportVersion]:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return []
     result = await session.scalars(
         select(ReportVersion)
         .where(ReportVersion.owner_id == owner_id, ReportVersion.report_id == report_id)
@@ -1579,6 +1641,8 @@ async def list_versions_page(
     limit: int,
     before: tuple[int, UUID] | None = None,
 ) -> Sequence[ReportVersion]:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return []
     query = select(ReportVersion).where(
         ReportVersion.owner_id == owner_id, ReportVersion.report_id == report_id
     )
@@ -1606,8 +1670,11 @@ async def restore_version_to_draft(
     expected_draft_id: UUID | None = None,
     expected_revision: int | None = None,
 ) -> ReportDraft:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     report = await session.scalar(
-        select(Report).where(Report.owner_id == owner_id, Report.id == report_id).with_for_update()
+        select(Report)
+        .where(Report.owner_id == owner_id, Report.removed_at.is_(None), Report.id == report_id)
+        .with_for_update()
     )
     version = await get_version(
         session, owner_id=owner_id, report_id=report_id, version_id=version_id
@@ -1723,6 +1790,7 @@ async def create_pdf_export(
     version_id: UUID,
     input_identity: bytes,
 ) -> PdfExport:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     version = await session.scalar(
         select(ReportVersion)
         .where(
@@ -1782,6 +1850,8 @@ async def claim_pdf_export(
     export_id: UUID,
     expected_attempt_count: int | None = None,
 ) -> bool:
+    if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
+        return False
     async with session.begin_nested():
         export = await session.scalar(
             select(PdfExport)
@@ -1828,6 +1898,7 @@ async def finish_pdf_export(
     expected_attempt_count: int,
     asset: FileAsset,
 ) -> FileAsset:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     async with session.begin_nested():
         export = await session.scalar(
             select(PdfExport)
@@ -1907,6 +1978,7 @@ async def fail_pdf_export(
     failure_message: str,
     retryable: bool,
 ) -> None:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     safe_code, safe_message = _sanitized_failure(failure_code, failure_message)
     async with session.begin_nested():
         now = datetime.now(UTC)
@@ -1949,6 +2021,8 @@ async def fail_pdf_export(
 async def get_pdf_export(
     session: AsyncSession, *, owner_id: UUID, report_id: UUID, export_id: UUID
 ) -> PdfExport | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     return await session.scalar(
         select(PdfExport).where(
             PdfExport.id == export_id,
@@ -1966,6 +2040,8 @@ async def get_pdf_asset(
     version_id: UUID,
     export_id: UUID,
 ) -> PdfAssetAggregate | None:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return None
     row = (
         await session.execute(
             select(PdfExport, ReportVersion, FileAsset)
@@ -1997,6 +2073,8 @@ async def get_pdf_asset(
 async def list_pdf_exports(
     session: AsyncSession, *, owner_id: UUID, report_id: UUID, version_id: UUID
 ) -> Sequence[PdfExport]:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return []
     result = await session.scalars(
         select(PdfExport)
         .where(
@@ -2018,6 +2096,8 @@ async def list_pdf_exports_page(
     limit: int,
     before: tuple[datetime, UUID] | None = None,
 ) -> Sequence[PdfExport]:
+    if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+        return []
     if not 1 <= limit <= 100:
         raise ValueError("PDF export page limit is invalid")
     query = select(PdfExport).where(
@@ -2047,6 +2127,7 @@ async def retry_pdf_export(
     export_id: UUID,
     expected_attempt_count: int,
 ) -> int:
+    await require_active_report(session, owner_id=owner_id, report_id=report_id)
     async with session.begin_nested():
         export = await session.scalar(
             select(PdfExport)

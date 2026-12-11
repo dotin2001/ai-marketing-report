@@ -264,7 +264,9 @@ class AnalysisJobServices:
 
     async def _report(self, session: AsyncSession, owner_id: UUID, report_id: UUID) -> Report:
         report = await session.scalar(
-            select(Report).where(Report.id == report_id, Report.owner_id == owner_id)
+            select(Report)
+            .where(Report.id == report_id, Report.owner_id == owner_id, Report.removed_at.is_(None))
+            .with_for_update()
         )
         if report is None:
             raise ResourceNotFound
@@ -341,7 +343,11 @@ class AnalysisJobServices:
                 )
                 await session.scalar(
                     select(Report.id)
-                    .where(Report.id == report_id, Report.owner_id == owner_id)
+                    .where(
+                        Report.id == report_id,
+                        Report.owner_id == owner_id,
+                        Report.removed_at.is_(None),
+                    )
                     .with_for_update()
                 )
                 new_attempt = (

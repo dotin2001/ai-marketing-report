@@ -34,6 +34,7 @@ from app.db.models import (
     PdfExport,
     PdfExportAttempt,
     Principal,
+    Report,
     ReportDraft,
     ReportSource,
     ReportVersion,
@@ -192,10 +193,18 @@ def make_app() -> FastAPI:
             app.state.import_confirmation_services = ImportConfirmationServices(sessions, resolved)
             app.state.dataset_read_services = DatasetReadServices(sessions)
 
+            async def analysis_delivery(
+                owner: UUID, report_id: UUID, job: UUID, ordinal: int
+            ) -> bool:
+                async with sessions() as session:
+                    name = await session.scalar(select(Report.name).where(Report.id == report_id))
+                # Test-only deterministic queued work for the removal blocker scenario.
+                if name and name.startswith("[hold-analysis]"):
+                    return False
+                return await execute_analysis(sessions, owner, report_id, job, ordinal, runner)
+
             def publish(owner: UUID, report_id: UUID, job: UUID, ordinal: int) -> None:
-                task = asyncio.create_task(
-                    execute_analysis(sessions, owner, report_id, job, ordinal, runner)
-                )
+                task = asyncio.create_task(analysis_delivery(owner, report_id, job, ordinal))
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
 
@@ -268,6 +277,29 @@ async def counts(report_id: UUID) -> dict[str, int]:
                     )
                     or 0
                 )
+            return result
+    finally:
+        await engine.dispose()
+
+
+async def retained(report_id: UUID) -> dict[str, str]:
+    """Hash retained child rows without exposing source contents in test output."""
+    engine = create_async_engine(target_url())
+    try:
+        async with engine.connect() as connection:
+            result = {}
+            for table in Base.metadata.sorted_tables:
+                if "report_id" not in table.c:
+                    continue
+                rows = (
+                    (await connection.execute(select(table).where(table.c.report_id == report_id)))
+                    .mappings()
+                    .all()
+                )
+                serialized = sorted(
+                    json.dumps(dict(row), sort_keys=True, default=str) for row in rows
+                )
+                result[table.name] = sha256(json.dumps(serialized).encode()).hexdigest()
             return result
     finally:
         await engine.dispose()
@@ -350,6 +382,9 @@ def main() -> None:
     target_url()  # Before migrations, connection or cleanup.
     if len(sys.argv) == 2 and sys.argv[1] == "--seed-legacy-text":
         print(json.dumps(asyncio.run(seed_legacy_text())))
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--retained":
+        print(json.dumps(asyncio.run(retained(UUID(sys.argv[2])))))
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--counts":
         print(json.dumps(asyncio.run(counts(UUID(sys.argv[2])))))

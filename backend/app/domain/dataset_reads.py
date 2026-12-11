@@ -40,10 +40,13 @@ class DatasetReadServices:
         dataset_id: UUID | None,
     ) -> tuple[CanonicalDataset, Report]:
         report = await session.scalar(
-            select(Report).where(
+            select(Report)
+            .where(
                 Report.id == report_id,
                 Report.owner_id == owner_id,
+                Report.removed_at.is_(None),
             )
+            .with_for_update()
         )
         if report is None:
             raise ResourceNotFound

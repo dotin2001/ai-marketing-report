@@ -260,6 +260,35 @@ The backend validates the result with Pydantic before persistence or display. An
 
 ## Version and PDF Invariants
 
+### Report removal
+
+Owners can choose **Remove report** on a report card and explicitly confirm the
+named dialog. Removal hides the report from the workspace and denies application
+access to its sources, drafts, datasets, metrics, analysis, saved versions and PDFs.
+Original data, immutable history and private storage objects are retained. This
+release provides no restore action or permanent-erasure operation.
+
+Any queued or running analysis or PDF export, including an export for a historical
+version, blocks removal. Wait for work to succeed or fail, then explicitly retry.
+Removal does not cancel jobs. An uncertain network outcome keeps the last-known
+card visible and offers an explicit retry with the same in-memory intent/key;
+sign-in, polling and reload never automatically repeat the mutation.
+
+`DELETE /api/v1/reports/{report_id}` requires authentication, Origin/CSRF protection
+and `Idempotency-Key`. Success returns HTTP 200 with
+`{data:{report_id,removed:true}}`. Same-key and fresh-key owner retries preserve the
+first removal timestamp and acknowledge the same report. Missing and foreign
+reports return safe 404. Active work returns 409 `invalid_state` with
+`reason=report_has_active_jobs`. Report row locks serialize removal with mutations
+and worker transitions. Removal is independent of the derived workflow stage.
+
+The additive `d23e4f5a6b70` migration adds nullable `reports.removed_at`; existing
+reports remain active. Downgrade refuses transactionally once any report has been
+removed. Application rollback to code without availability enforcement would
+re-expose retained reports and must also be blocked after feature use; retain the
+enforcement or use a forward fix. No new environment variable is required.
+
+
 Each immutable report version preserves:
 
 - Report metadata, reporting period, exact source draft revision, and sequential version identity.
@@ -497,6 +526,7 @@ Every JSON error has exactly this stable outer shape:
 | `revision_conflict` | 409 | false | Resource type/id, expected revision, current revision |
 | `idempotency_conflict` | 409 | false | Operation name only |
 | `lifecycle_conflict` | 409 | false | Current stage/state and allowed stages/states |
+| `invalid_state` | 409 | false | Removal-only `reason=report_has_active_jobs` |
 | `stale_input` | 409 | false | Safe current input identities/revisions |
 | `warning_acknowledgement_required` | 409 | false | Unacknowledged warning identities/codes |
 | `job_not_retryable` | 409 | false | Current job state |

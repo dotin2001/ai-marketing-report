@@ -407,3 +407,59 @@ database. Their configs set the test-only `MRA_BROWSER_TEST_OUTPUT_DIR` selector
 output so an existing user dev server can keep running. Ordinary startup needs no
 new frontend environment variable. Screenshots are saved outside the repository
 under `/tmp/mkt-login-*`.
+
+
+## Remove report
+
+On the workspace report list, choose **Remove report** and review the dialog naming
+the report. Cancel or Escape sends no command. Explicit confirmation hides the
+report and makes its report, source, editor, analysis, history and PDF routes
+unavailable. Sources, drafts, datasets, metrics, saved versions and private objects
+remain stored. There is no trash listing, restore action or permanent erasure in
+this release.
+
+Queued/running analysis or PDF jobs block removal with 409 `invalid_state` and
+`reason=report_has_active_jobs`. Wait for completion/failure and explicitly retry;
+removal never cancels work or bypasses existing job recovery. Historical-version
+exports also count as active work.
+
+If the response is lost or invalid, the card remains visible with an uncertain
+outcome. **Retry removal** resends the same in-memory intent/key. A normal 404 is
+not a removal acknowledgement. Authentication/CSRF errors require session review;
+signing in or reloading never automatically repeats removal. Reload only reads the
+persisted workspace. Successful removal returns
+`{data:{report_id,removed:true}}`; an owner retry with the same or a fresh valid
+`Idempotency-Key` preserves the original removal time.
+
+Apply the additive `d23e4f5a6b70` migration using the existing migration workflow.
+Existing rows have a null `removed_at` and remain active. Downgrade is safe only
+while no report has been removed; it locks the table and aborts transactionally
+once removal has been used. Do not roll application code back to a revision that
+ignores removal, because it would re-expose retained data. Keep availability
+enforcement or use a forward fix. No new configuration or storage deletion API is
+introduced.
+
+With the guarded disposable PostgreSQL settings from the isolated-test section
+(`APP_ENV=test`, distinct `DATABASE_URL` and `_test` `TEST_DATABASE_URL`, and matching
+`MIGRATION_DATABASE_URL`), run:
+
+```sh
+uv --cache-dir backend/.uv-cache --directory backend run pytest -q tests/integration/db/test_report_removal.py tests/integration/db/test_report_removal_migration.py tests/contract/api/test_report_removal.py
+npm run backend:check
+npm run database:check
+npm --prefix frontend test -- tests/report-removal.test.tsx tests/reports-api.test.ts tests/page.test.tsx
+npm run frontend:check
+npm --prefix frontend run test:browser -- report-removal.spec.ts
+npm --prefix frontend run test:browser -- report-editor.spec.ts version-history.spec.ts
+openspec validate add-report-removal --strict --json
+git diff --check
+```
+
+Set `AI_LOCAL_DISABLE_DOTENV=1` when supplying isolated test settings directly.
+The maintained browser harness starts loopback services on ports 8025 and 3025,
+uses deterministic analysis and private fake storage, and invokes the actual local
+PDF renderer without live AI/storage providers. Its `[hold-analysis]` name prefix
+is a test-process-only fixture for queued work. The `--retained <report-id>` CLI
+hashes stored child rows to verify preservation without printing source content.
+Screenshots go to `/tmp/report-removal-desktop.png` and
+`/tmp/report-removal-mobile.png`, outside the repository.

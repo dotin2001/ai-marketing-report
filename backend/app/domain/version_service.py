@@ -151,7 +151,7 @@ class VersionServices:
     ) -> tuple[VersionCreateEnvelope, bool]:
         validate_idempotency_key(key)
         async with transaction(self.sessions) as session:
-            if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
                 raise ReportNotFound
             replay_state: list[bool] = []
             version = await save_current_report_version(
@@ -207,7 +207,7 @@ class VersionServices:
     ) -> tuple[list[VersionSummary], Page]:
         boundary = self._decode_cursor(owner_id, report_id, cursor) if cursor is not None else None
         async with transaction(self.sessions) as session:
-            if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
                 raise ReportNotFound
             rows = list(
                 await list_versions_page(
@@ -226,7 +226,7 @@ class VersionServices:
 
     async def detail(self, owner_id: UUID, report_id: UUID, version_id: UUID) -> VersionDetail:
         async with transaction(self.sessions) as session:
-            if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
                 raise ReportNotFound
             version = await get_version(
                 session, owner_id=owner_id, report_id=report_id, version_id=version_id
@@ -246,7 +246,7 @@ class VersionServices:
     ) -> tuple[DraftDetail, bool]:
         validate_idempotency_key(key)
         async with transaction(self.sessions) as session:
-            report = await get_report(session, owner_id=owner_id, report_id=report_id)
+            report = await get_report(session, owner_id=owner_id, report_id=report_id, lock=True)
             if report is None:
                 raise ReportNotFound
             version = await get_version(

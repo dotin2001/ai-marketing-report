@@ -7,14 +7,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Plus, RotateCcw } from "lucide-react";
 
 import { formatCalendarDate, stageLabel, uniqueReports } from "@/lib/report-display";
-import { getReport, listReports, ReportApiError, type ReportSummary } from "@/lib/reports-api";
+import { getReport, listReports, removeReport, ReportApiError, type ReportSummary } from "@/lib/reports-api";
+
+import { ReportRemovalDialog, type RemovalIntent } from "./report-removal-dialog";
 
 type InitialState = "loading" | "ready" | "first-error" | "auth";
 type PageState = "idle" | "loading" | "error" | "invalid-cursor";
 
 const createLinkClasses = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]";
 
-function ReportCard({ report }: { report: ReportSummary }) {
+function ReportCard({ report, onRemove }: { report: ReportSummary; onRemove: (report: ReportSummary, trigger: HTMLButtonElement) => void }) {
   return (
     <article className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-6">
       <Link href={`/reports/${encodeURIComponent(report.id)}/import`} className="flex items-start gap-4 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]" aria-label={`Import data for ${report.name}`}>
@@ -26,7 +28,7 @@ function ReportCard({ report }: { report: ReportSummary }) {
       </Link>
       <div className="mt-6 flex items-center justify-between border-t border-neutral-100 pt-4">
         <span className="inline-flex rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">{stageLabel(report.stage)}</span>
-        <span className="text-xs text-neutral-500">Report</span>
+        <button type="button" data-remove-report={report.id} aria-label={`Remove report ${report.name}`} onClick={(event) => onRemove(report, event.currentTarget)} className="min-h-11 rounded-lg px-3 py-2 text-sm font-semibold text-red-800 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800">Remove report</button>
       </div>
     </article>
   );
@@ -40,6 +42,13 @@ export function ReportListing({ createdId }: { createdId?: string }) {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [firstError, setFirstError] = useState("Reports could not be loaded.");
   const [pageError, setPageError] = useState("More reports could not be loaded.");
+  const [removal, setRemoval] = useState<RemovalIntent | null>(null);
+  const [removalNotice, setRemovalNotice] = useState("");
+  const removedIds = useRef(new Set<string>());
+  const intents = useRef(new Map<string, RemovalIntent>());
+  const removing = useRef(false);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const mounted = useRef(true);
   const loadingPage = useRef(false);
 
@@ -47,7 +56,7 @@ export function ReportListing({ createdId }: { createdId?: string }) {
     try {
       const page = await listReports();
       if (!mounted.current) return;
-      setReports(uniqueReports(page.data));
+      setReports(uniqueReports(page.data).filter(report => !removedIds.current.has(report.id)));
       setNextCursor(page.page.has_more ? page.page.next_cursor : null);
       setInitialState((current) => current === "auth" ? "auth" : "ready");
     } catch (error) {
@@ -72,7 +81,7 @@ export function ReportListing({ createdId }: { createdId?: string }) {
     void Promise.resolve().then(() => loadFirst());
     if (createdId) {
       void getReport(createdId).then((report) => {
-        if (mounted.current) setCreatedReport(report);
+        if (mounted.current && !removedIds.current.has(report.id)) setCreatedReport(report);
       }).catch((error: unknown) => {
         if (mounted.current && error instanceof ReportApiError && error.status === 401) setInitialState("auth");
       });
@@ -86,6 +95,47 @@ export function ReportListing({ createdId }: { createdId?: string }) {
     return uniqueReports([current, ...reports]);
   }, [createdReport, reports]);
 
+  function openRemoval(report: ReportSummary, button: HTMLButtonElement) {
+    if (removing.current) return;
+    trigger.current = button;
+    setRemoval(intents.current.get(report.id) ?? { report, key: crypto.randomUUID(), pending: false, error: null });
+  }
+
+  function cancelRemoval() {
+    if (removing.current) return;
+    setRemoval(null);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  async function confirmRemoval() {
+    if (!removal || removing.current) return;
+    const intent = removal;
+    removing.current = true;
+    intents.current.set(intent.report.id, intent);
+    setRemoval({ ...intent, pending: true, error: null });
+    try {
+      await removeReport(intent.report.id, intent.key);
+      if (!mounted.current) return;
+      removedIds.current.add(intent.report.id);
+      intents.current.delete(intent.report.id);
+      setReports(current => current.filter(report => report.id !== intent.report.id));
+      setCreatedReport(current => current?.id === intent.report.id ? null : current);
+      setRemoval(null);
+      setRemovalNotice(`Report “${intent.report.name}” removed from your workspace.`);
+      requestAnimationFrame(() => {
+        const next = document.querySelector<HTMLButtonElement>("button[data-remove-report]");
+        (next ?? heading.current)?.focus();
+      });
+    } catch (error) {
+      if (!mounted.current) return;
+      const failure = { ...intent, pending: false, error: error instanceof ReportApiError ? error : new ReportApiError(0, "network_error", "Removal could not be confirmed.", true) };
+      intents.current.set(intent.report.id, failure);
+      setRemoval(failure);
+    } finally {
+      removing.current = false;
+    }
+  }
+
   async function loadMore() {
     if (!nextCursor || loadingPage.current || initialState !== "ready") return;
     loadingPage.current = true;
@@ -93,7 +143,7 @@ export function ReportListing({ createdId }: { createdId?: string }) {
     try {
       const page = await listReports(nextCursor);
       if (!mounted.current) return;
-      setReports((current) => uniqueReports([...current, ...page.data]));
+      setReports((current) => uniqueReports([...current, ...page.data]).filter(report => !removedIds.current.has(report.id)));
       setNextCursor(page.page.has_more ? page.page.next_cursor : null);
       setPageState("idle");
     } catch (error) {
@@ -116,13 +166,16 @@ export function ReportListing({ createdId }: { createdId?: string }) {
       <header className="flex flex-col gap-5 border-b border-neutral-200 pb-8 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-[var(--accent)]">Workspace</p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">Your reports</h1>
+          <h1 ref={heading} tabIndex={-1} className="mt-2 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">Your reports</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-600 sm:text-base">Keep every reporting period organized, from first draft to saved version.</p>
         </div>
         <Link href="/reports/new" className={createLinkClasses}><Plus size={18} aria-hidden="true" /> New report</Link>
       </header>
 
       {initialState === "ready" && <div className="mt-5"><SessionControls onSignedOut={() => { setReports([]); setCreatedReport(null); setInitialState("auth"); }} /></div>}
+
+      <p role={removalNotice ? "status" : undefined} aria-live="polite" className="mt-4 text-sm text-[var(--accent)]">{removalNotice}</p>
+      {removal && <ReportRemovalDialog intent={removal} onCancel={cancelRemoval} onConfirm={() => void confirmRemoval()} />}
 
       {initialState === "loading" && <div role="status" aria-live="polite" className="mt-12 rounded-2xl border border-neutral-200 bg-white p-8 text-neutral-600">Loading reports…</div>}
       {initialState === "auth" && (
@@ -153,7 +206,7 @@ export function ReportListing({ createdId }: { createdId?: string }) {
             <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-neutral-500">All reports</h2>
             <span className="text-sm text-neutral-500">{visible.length} shown</span>
           </div>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((report) => <ReportCard key={report.id} report={report} />)}</div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((report) => <ReportCard key={report.id} report={report} onRemove={openRemoval} />)}</div>
           {pageState === "loading" && <p role="status" className="mt-6 text-sm text-neutral-600">Loading more reports…</p>}
           {pageState === "error" && (
             <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">

@@ -107,3 +107,43 @@ describe("analysis references on report detail", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ data: value }))); await expect(getReport(summary.id)).rejects.toMatchObject({ code: "invalid_response" });
   });
 });
+
+describe("report removal transport", () => {
+  it("sends DELETE with CSRF and a caller key, without a body", async () => {
+    const { removeReport } = await import("@/lib/reports-api");
+    const fetcher = vi.fn().mockResolvedValue(json({ data: { report_id: summary.id, removed: true } }));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await removeReport(summary.id, "intent-1")).toEqual({ report_id: summary.id, removed: true });
+    const [url, options] = fetcher.mock.calls[0];
+    expect(url).toBe(`/api/v1/reports/${summary.id}`);
+    expect(options.method).toBe("DELETE");
+    expect(options.body).toBeUndefined();
+    expect(options.headers.get("Idempotency-Key")).toBe("intent-1");
+    expect(options.headers.get("X-CSRF-Token")).toBe("c".repeat(43));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects malformed acknowledgements without replaying", async () => {
+    const { removeReport } = await import("@/lib/reports-api");
+    for (const data of [{ report_id: summary.id, removed: false }, { report_id: "foreign", removed: true }, null]) {
+      const fetcher = vi.fn().mockResolvedValue(json({ data }));
+      vi.stubGlobal("fetch", fetcher);
+      await expect(removeReport(summary.id, "same-intent")).rejects.toMatchObject({ code: "invalid_response" });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("preserves active-job, session, not-found and uncertain outcomes without replay", async () => {
+    const { removeReport } = await import("@/lib/reports-api");
+    for (const [status, code] of [[409, "invalid_state"], [404, "resource_not_found"], [403, "forbidden"], [401, "unauthenticated"], [500, "internal_error"]] as const) {
+      const fetcher = vi.fn().mockResolvedValue(json({ error: { code } }, status));
+      vi.stubGlobal("fetch", fetcher);
+      await expect(removeReport(summary.id, "same-intent")).rejects.toMatchObject({ status });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+    const fetcher = vi.fn().mockRejectedValue(new TypeError("lost response"));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(removeReport(summary.id, "same-intent")).rejects.toMatchObject({ status: 0 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

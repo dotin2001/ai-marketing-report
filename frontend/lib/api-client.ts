@@ -40,6 +40,7 @@ const messages: Record<string, string> = {
   warning_acknowledgement_required: "Acknowledge every warning from the current validation.",
   validation_response_too_large: "The validation evidence is too large. Correct or reduce the source input.",
   request_failed: "The request could not be completed. Try again.",
+  invalid_state: "Wait for analysis and PDF jobs to finish or fail before removing this report.",
 };
 
 const analysisMessages: Record<string, string> = {

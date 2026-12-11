@@ -60,7 +60,7 @@ class SourceServices:
 
     async def _authorize(self, owner_id: UUID, report_id: UUID) -> None:
         async with transaction(self.sessions) as session:
-            if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
                 raise ResourceNotFound
 
     async def _reserve(
@@ -68,6 +68,8 @@ class SourceServices:
     ) -> UUID:
         validate_idempotency_key(key)
         async with transaction(self.sessions) as session:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
+                raise ResourceNotFound
             record = await resolve_idempotency(
                 session,
                 principal_id=owner_id,
@@ -90,6 +92,8 @@ class SourceServices:
         asset: FileAsset | None = None,
     ) -> tuple[SourceDetail, bool]:
         async with transaction(self.sessions) as session:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
+                raise ResourceNotFound
             record = await resolve_idempotency(
                 session,
                 principal_id=owner_id,
@@ -106,7 +110,7 @@ class SourceServices:
                 if existing is None:
                     raise ResourceNotFound
                 return _detail(existing), True
-            report = await get_report(session, owner_id=owner_id, report_id=report_id)
+            report = await get_report(session, owner_id=owner_id, report_id=report_id, lock=True)
             if report is None:
                 raise ResourceNotFound
             await attach_source(
@@ -265,7 +269,7 @@ class SourceServices:
 
     async def detail(self, owner_id: UUID, report_id: UUID, source_id: UUID) -> SourceDetail:
         async with transaction(self.sessions) as session:
-            if await get_report(session, owner_id=owner_id, report_id=report_id) is None:
+            if await get_report(session, owner_id=owner_id, report_id=report_id, lock=True) is None:
                 raise ResourceNotFound
             source = await get_source(
                 session, owner_id=owner_id, report_id=report_id, source_id=source_id
@@ -321,4 +325,5 @@ class SourceServices:
             else:
                 raise SourceEnvelopeError("payload_too_large")
             preview.truncated = True
+        await self._authorize(owner_id, report_id)
         return preview

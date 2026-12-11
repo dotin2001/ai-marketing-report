@@ -20,10 +20,17 @@ from app.api.report_schemas import (
     MetadataPatchRequest,
     ReportEnvelope,
     ReportListEnvelope,
+    ReportRemovalEnvelope,
     UpdateDraftRequest,
 )
 from app.db.repositories import ConcurrencyConflict, IdempotencyConflict
-from app.domain.reports import DraftValidationError, InvalidCursor, ReportNotFound, ReportServices
+from app.domain.reports import (
+    DraftValidationError,
+    InvalidCursor,
+    ReportHasActiveJobs,
+    ReportNotFound,
+    ReportServices,
+)
 
 router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
 errors: dict[int | str, dict[str, Any]] = {
@@ -75,9 +82,60 @@ async def create_report(
             "The idempotency key was used for another command.",
             context={"operation": "create-report"},
         ) from None
+    except ReportNotFound:
+        raise _not_found() from None
     if replayed:
         response.headers["Idempotency-Replayed"] = "true"
     return ReportEnvelope(data=report)
+
+
+@router.delete(
+    "/{report_id}",
+    response_model=ReportRemovalEnvelope,
+    responses={
+        **errors,
+        403: {"model": ErrorEnvelope},
+        200: {
+            "model": ReportRemovalEnvelope,
+            "headers": {
+                "Idempotency-Replayed": {
+                    "description": "Present with value true when removal is replayed.",
+                    "schema": {"type": "string", "enum": ["true"]},
+                }
+            },
+        },
+    },
+)
+async def remove_report(
+    report_id: UUID,
+    response: Response,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
+    services: Annotated[ReportServices, Depends(get_report_services)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+) -> ReportRemovalEnvelope:
+    try:
+        acknowledgement, replayed = await services.remove(principal.id, report_id, idempotency_key)
+    except ReportNotFound:
+        raise _not_found() from None
+    except ValueError:
+        raise APIError(400, "invalid_request", "The idempotency key is invalid.") from None
+    except IdempotencyConflict:
+        raise APIError(
+            409,
+            "idempotency_conflict",
+            "The idempotency key was used for another command.",
+            context={"operation": "remove-report"},
+        ) from None
+    except ReportHasActiveJobs:
+        raise APIError(
+            409,
+            "invalid_state",
+            "Wait for analysis and PDF jobs to finish before removing this report.",
+            context={"reason": "report_has_active_jobs"},
+        ) from None
+    if replayed:
+        response.headers["Idempotency-Replayed"] = "true"
+    return ReportRemovalEnvelope(data=acknowledgement)
 
 
 @router.get("", response_model=ReportListEnvelope, responses=errors)

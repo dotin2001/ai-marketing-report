@@ -66,6 +66,7 @@ class Report(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID_TYPE, ForeignKey("principals.id", ondelete="RESTRICT"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    removed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
     period_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
