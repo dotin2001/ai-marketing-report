@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from app.api.analysis_intake import router as analysis_intake_router
 from app.api.analysis_jobs import router as analysis_job_router
 from app.api.auth import router as auth_router
+from app.api.conversations import router as conversation_router
 from app.api.datasets import router as dataset_router
 from app.api.errors import APIError, api_error_handler, request_validation_handler
 from app.api.health import router as health_router
@@ -28,6 +29,7 @@ from app.domain.analysis_intake import AnalysisIntakeService
 from app.domain.analysis_jobs import AnalysisJobServices
 from app.domain.assets import AssetServices
 from app.domain.authentication import AuthenticationService, PrincipalRepository
+from app.domain.conversations import ConversationServices
 from app.domain.dataset_reads import DatasetReadServices
 from app.domain.import_confirmation import ImportConfirmationServices
 from app.domain.import_review import ImportReviewServices
@@ -106,6 +108,10 @@ def create_app(
                 create_session_factory(clients.postgresql),
                 resolved_settings.report_cursor_signing_key.get_secret_value(),
             )
+            app.state.conversation_services = ConversationServices(
+                create_session_factory(clients.postgresql),
+                resolved_settings.report_cursor_signing_key.get_secret_value(),
+            )
         app.state.probe_provider = ResourceProbeProvider(
             clients=clients,
             bucket=resolved_settings.s3_bucket,
@@ -133,4 +139,5 @@ def create_app(
     application.include_router(dataset_router)
     application.include_router(analysis_job_router)
     application.include_router(analysis_intake_router)
+    application.include_router(conversation_router)
     return application

@@ -1065,6 +1065,11 @@ class MetricResultCurrency(Base):
 class AnalysisJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "analysis_jobs"
 
+    execution_kind: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="report_analysis", server_default="report_analysis"
+    )
+    conversation_step_id: Mapped[UUID | None] = mapped_column(UUID_TYPE)
+
     owner_id: Mapped[UUID] = mapped_column(UUID_TYPE, nullable=False)
     report_id: Mapped[UUID] = mapped_column(UUID_TYPE, nullable=False)
     semantic_input_identity: Mapped[bytes] = mapped_column(
@@ -1083,6 +1088,12 @@ class AnalysisJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     failure_retryable: Mapped[bool | None] = mapped_column(Boolean)
 
     __table_args__ = (
+        CheckConstraint(
+            "(execution_kind = 'report_analysis' AND conversation_step_id IS NULL) OR "
+            "(execution_kind = 'conversation' AND conversation_step_id IS NOT NULL AND current_result_id IS NULL)",
+            name="execution_binding",
+        ),
+        UniqueConstraint("conversation_step_id", name="uq_analysis_jobs_conversation_step"),
         ForeignKeyConstraint(
             ["report_id", "owner_id"],
             ["reports.id", "reports.owner_id"],

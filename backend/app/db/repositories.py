@@ -166,6 +166,9 @@ async def save_draft_objectives(
     objectives: Sequence[str],
 ) -> int:
     await require_active_report(session, owner_id=owner_id, report_id=report_id)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     if not objectives or any(not objective.strip() for objective in objectives):
         raise ValueError("at least one non-blank objective is required")
     result = await session.execute(
@@ -215,6 +218,9 @@ async def save_draft_charts(
     charts: Sequence[ChartSnapshot | dict[str, object]],
 ) -> int:
     await require_active_report(session, owner_id=owner_id, report_id=report_id)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     if len(charts) > 16:
         raise ValueError("at most 16 charts are allowed")
     validated = tuple(ChartSnapshot.model_validate(chart) for chart in charts)
@@ -305,6 +311,9 @@ async def activate_restored_draft(
     objectives: Sequence[str],
 ) -> ReportDraft:
     await require_active_report(session, owner_id=owner_id, report_id=report_id)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     if not objectives or any(not objective.strip() for objective in objectives):
         raise ValueError("at least one non-blank objective is required")
     report = await session.scalar(
@@ -348,6 +357,9 @@ async def attach_source(
     asset: FileAsset | None = None,
 ) -> ReportSource:
     await require_active_report(session, owner_id=owner_id, report_id=report_id)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     if asset is not None:
         if asset.owner_id != owner_id or asset.report_id != report_id:
             raise ConcurrencyConflict("source asset aggregate is unavailable")
@@ -538,6 +550,9 @@ async def append_import_revision(
     date_format: str | None = None,
 ) -> int:
     await require_active_report(session, owner_id=owner_id, report_id=report_id)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     _check_mapping_structure(mappings)
     next_revision = expected_revision + 1
     changed = await session.execute(
@@ -598,6 +613,9 @@ async def create_import_configuration(
     date_format: str | None = None,
 ) -> ImportConfiguration:
     await require_active_report(session, owner_id=owner_id, report_id=report_id)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     _check_mapping_structure(mappings)
     configuration = ImportConfiguration(
         owner_id=owner_id,
@@ -878,6 +896,9 @@ async def attach_dataset_and_metrics(
     if metric_set.owner_id != report.owner_id or metric_set.report_id != report.id:
         raise ValueError("metric aggregate does not match report")
 
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, report.owner_id, report.id)
     session.add(dataset)
     await session.flush()
     for currency in dataset_currencies:
@@ -1696,6 +1717,9 @@ async def restore_version_to_draft(
         if current_draft is None:
             raise ConcurrencyConflict("active draft revision is stale")
     snapshot = parse_report_version_snapshot(version.snapshot)
+    from app.domain.conversation_lifecycle import stale_conversations
+
+    await stale_conversations(session, owner_id, report_id)
     await session.execute(
         update(ReportDraft)
         .where(

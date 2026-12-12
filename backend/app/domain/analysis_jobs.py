@@ -54,6 +54,15 @@ Publisher = Callable[[UUID, UUID, UUID, int], None]
 logger = logging.getLogger(__name__)
 
 
+def dispatch_analysis_attempt(
+    publisher: Publisher, owner_id: UUID, report_id: UUID, job_id: UUID, ordinal: int
+) -> None:
+    try:
+        publisher(owner_id, report_id, job_id, ordinal)
+    except Exception:
+        logger.warning("Analysis delivery pending recovery: job_id=%s ordinal=%d", job_id, ordinal)
+
+
 def publish_analysis_attempt(owner_id: UUID, report_id: UUID, job_id: UUID, ordinal: int) -> None:
     from app.core.config import Settings
     from app.jobs.celery_app import celery_app, configure_celery
@@ -278,6 +287,7 @@ class AnalysisJobServices:
         job = await session.scalar(
             select(AnalysisJob).where(
                 AnalysisJob.id == job_id,
+                AnalysisJob.execution_kind == "report_analysis",
                 AnalysisJob.owner_id == owner_id,
                 AnalysisJob.report_id == report_id,
             )
@@ -299,12 +309,7 @@ class AnalysisJobServices:
         )
 
     def _dispatch(self, owner_id: UUID, report_id: UUID, job_id: UUID, ordinal: int) -> None:
-        try:
-            self.publisher(owner_id, report_id, job_id, ordinal)
-        except Exception:
-            logger.warning(
-                "Analysis delivery pending recovery: job_id=%s ordinal=%d", job_id, ordinal
-            )
+        dispatch_analysis_attempt(self.publisher, owner_id, report_id, job_id, ordinal)
 
     async def create(
         self,
@@ -436,6 +441,7 @@ class AnalysisJobServices:
             query = select(AnalysisJob).where(
                 AnalysisJob.owner_id == owner_id,
                 AnalysisJob.report_id == report_id,
+                AnalysisJob.execution_kind == "report_analysis",
             )
             if cursor is not None:
                 instant, job_id = self._decode_cursor(owner_id, report_id, cursor)

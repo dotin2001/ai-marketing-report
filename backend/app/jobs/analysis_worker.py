@@ -33,6 +33,11 @@ from app.db.repositories import (
     stale_running_analysis_attempts,
 )
 from app.db.session import create_session_factory, transaction
+from app.domain.conversation_execution import (
+    ConversationRunner,
+    execute_conversation,
+    fail_conversation,
+)
 from app.jobs.celery_app import celery_app
 
 AnalysisRunner = Callable[[PreparedContext], Awaitable[RunnerOutput | dict[str, object]]]
@@ -49,7 +54,29 @@ async def execute_analysis(
     job_id: UUID,
     ordinal: int,
     runner: AnalysisRunner = unavailable_executor,
+    conversation_runner: ConversationRunner | None = None,
 ) -> bool:
+    async with sessions() as dispatch_session:
+        execution_kind = await dispatch_session.scalar(
+            select(AnalysisJob.execution_kind).where(
+                AnalysisJob.id == job_id,
+                AnalysisJob.owner_id == owner_id,
+                AnalysisJob.report_id == report_id,
+            )
+        )
+    if execution_kind == "conversation":
+        from app.jobs.conversation_worker import ProductionConversationRunner
+
+        return await execute_conversation(
+            sessions,
+            owner_id,
+            report_id,
+            job_id,
+            ordinal,
+            conversation_runner or ProductionConversationRunner(),
+        )
+    if execution_kind != "report_analysis":
+        return False
     async with transaction(sessions) as session:
         claimed = await claim_analysis_job(
             session,
@@ -177,6 +204,27 @@ async def fail_stale_running(
         stale = await stale_running_analysis_attempts(session, before=cutoff, limit=limit)
     failed = 0
     for owner_id, report_id, job_id, ordinal in stale:
+        async with sessions() as dispatch_session:
+            kind = await dispatch_session.scalar(
+                select(AnalysisJob.execution_kind).where(
+                    AnalysisJob.id == job_id,
+                    AnalysisJob.owner_id == owner_id,
+                    AnalysisJob.report_id == report_id,
+                )
+            )
+        if kind == "conversation":
+            failed += int(
+                await fail_conversation(
+                    sessions,
+                    owner_id,
+                    report_id,
+                    job_id,
+                    ordinal,
+                    "provider_timeout",
+                    True,
+                )
+            )
+            continue
         try:
             async with transaction(sessions) as session:
                 await fail_analysis_job(

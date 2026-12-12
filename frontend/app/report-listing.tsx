@@ -50,6 +50,7 @@ export function ReportListing({ createdId, secondary = false }: { createdId?: st
   const removing = useRef(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfterRemoval = useRef(false);
   const mounted = useRef(true);
   const loadingPage = useRef(false);
 
@@ -96,6 +97,13 @@ export function ReportListing({ createdId, secondary = false }: { createdId?: st
     return uniqueReports([current, ...reports]);
   }, [createdReport, reports]);
 
+  useEffect(() => {
+    if (!focusAfterRemoval.current || removal) return;
+    focusAfterRemoval.current = false;
+    const next = document.querySelector<HTMLButtonElement>("button[data-remove-report]");
+    (next ?? heading.current)?.focus();
+  }, [removal, removalNotice]);
+
   function openRemoval(report: ReportSummary, button: HTMLButtonElement) {
     if (removing.current) return;
     trigger.current = button;
@@ -119,14 +127,11 @@ export function ReportListing({ createdId, secondary = false }: { createdId?: st
       if (!mounted.current) return;
       removedIds.current.add(intent.report.id);
       intents.current.delete(intent.report.id);
+      focusAfterRemoval.current = true;
       setReports(current => current.filter(report => report.id !== intent.report.id));
       setCreatedReport(current => current?.id === intent.report.id ? null : current);
       setRemoval(null);
       setRemovalNotice(`Report “${intent.report.name}” removed from your workspace.`);
-      requestAnimationFrame(() => {
-        const next = document.querySelector<HTMLButtonElement>("button[data-remove-report]");
-        (next ?? heading.current)?.focus();
-      });
     } catch (error) {
       if (!mounted.current) return;
       const failure = { ...intent, pending: false, error: error instanceof ReportApiError ? error : new ReportApiError(0, "network_error", "Removal could not be confirmed.", true) };

@@ -54,7 +54,7 @@ export function parseEditorReport(v: unknown, reportId: string): EditorReport {
   const metric = nullable(r.current_metric_result_set_id, uuid), analysis = nullable(r.current_analysis_result_id, uuid);
   return { id: reportId, name: text(r.name, 200), stage: str(r.stage), period: { start_date: start, end_date: end }, created_at: instant(r.created_at), updated_at: instant(r.updated_at), objectives: array(r.objectives, v => text(v), 20), active_draft: draft, current_source_id: nullable(r.current_source_id, uuid), current_dataset_id: nullable(r.current_dataset_id, uuid), current_metric_result_set_id: metric, current_analysis_result_id: analysis };
 }
-export function parseDataset(v: unknown, report: EditorReport): Dataset {
+export function parseDataset(v: unknown, report: Pick<ReportDetail, "id" | "current_dataset_id" | "current_source_id" | "period" | "current_metric_result_set_id">): Dataset {
   const r = obj(v); if (uuid(r.id) !== report.current_dataset_id || uuid(r.report_id) !== report.id || uuid(r.source_id) !== report.current_source_id || date(r.period_start) !== report.period.start_date || date(r.period_end) !== report.period.end_date || nullable(r.metric_result_set_id, uuid) !== report.current_metric_result_set_id) throw invalidResponse();
   return { id: uuid(r.id), report_id: report.id, source_id: uuid(r.source_id), canonical_data_identity: text(r.canonical_data_identity), period_start: date(r.period_start), period_end: date(r.period_end), metric_result_set_id: nullable(r.metric_result_set_id, uuid) };
 }

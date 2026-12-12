@@ -250,6 +250,7 @@ class ReportServices:
         current_job = await session.scalar(
             select(AnalysisJob.state)
             .where(
+                AnalysisJob.execution_kind == "report_analysis",
                 AnalysisJob.report_id == report.id,
                 AnalysisJob.owner_id == report.owner_id,
                 AnalysisJob.dataset_id == report.current_dataset_id,
@@ -531,6 +532,9 @@ class ReportServices:
                 or command.period.end_date != report.period_end
             )
             if changed_name or changed_period:
+                from app.domain.conversation_lifecycle import stale_conversations
+
+                await stale_conversations(session, owner_id, report_id)
                 values: dict[str, object] = {"updated_at": func.current_timestamp()}
                 if changed_name:
                     values["name"] = command.name
@@ -880,8 +884,11 @@ class ReportServices:
                             chart_edit.metric_result_ids, start=1
                         )
                     )
+            from app.domain.conversation_lifecycle import stale_conversations
+
             draft.revision += 1
             draft.updated_at = datetime.now(UTC)
             report.updated_at = datetime.now(UTC)
+            await stale_conversations(session, owner_id, report_id)
             await session.flush()
             return (await self._detail(session, report)).active_draft

@@ -144,3 +144,35 @@ test("narrow keyboard intake reports invalid CSV and clarifies duplicate mapping
   await expect(page).toHaveURL(/\/analysis$/); await expect(page.getByRole("button", { name: "Analyze", exact: true })).toBeEnabled();
   expect(errors).toEqual([]);
 });
+
+test("authenticated conversation enforces CSRF, ownership and logout without implicit writes", async ({ page }) => {
+  await signIn(page);
+  const session = (await (await page.request.get("/api/v1/auth/session")).json()).data;
+  const headers = { Origin: "http://127.0.0.1:3031", "X-CSRF-Token": session.csrf_token, "Idempotency-Key": crypto.randomUUID() };
+  const foreign = "/api/v1/reports/31000000-0000-4000-8000-000000000002/conversation";
+  expect((await page.request.get(foreign)).status()).toBe(404);
+  expect((await page.request.post(`${foreign}/turns`, { headers, data: {} })).status()).toBe(404);
+  const csv = "date,campaign_name,currency,impressions,clicks,spend\n2026-01-05,Alpha,USD,10,1,0.10\n";
+  await page.getByLabel("CSV file", { exact: true }).setInputFiles({ name: "conversation.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.getByLabel("Analysis request", { exact: true }).fill("Explain performance");
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await page.getByRole("button", { name: "Continue to data review", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm reviewed data", exact: true }).click();
+  await page.getByRole("link", { name: "Continue to analysis", exact: true }).click();
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]+\/analysis$/);
+  await expect(page.getByRole("button", { name: "Analyze selected objective" })).toBeEnabled();
+  const reportId = new URL(page.url()).pathname.split("/")[2], root = `/api/v1/reports/${reportId}/conversation`;
+  expect((await page.request.post(`${root}/turns`, { data: {}, headers: { Origin: headers.Origin } })).status()).toBe(403);
+  expect((await page.request.get(`${root}/turns/31000000-0000-4000-8000-000000000002`)).status()).toBe(404);
+  const writes: string[] = [];
+  page.on("request", request => { if (request.method() === "POST" && request.url().includes("/conversation/")) writes.push(request.url()); });
+  await page.getByRole("button", { name: "Analyze selected objective" }).click();
+  await expect(page.getByRole("region", { name: "Conversation results", exact: true })).toHaveCount(1);
+  expect(writes).toHaveLength(1);
+  await page.reload(); await expect(page.getByRole("region", { name: "Conversation results", exact: true })).toHaveCount(1); expect(writes).toHaveLength(1);
+  const report = (await (await page.request.get(`/api/v1/reports/${reportId}`)).json()).data;
+  const dataset = (await (await page.request.get(`/api/v1/reports/${reportId}/datasets/${report.current_dataset_id}`)).json()).data;
+  expect((await page.request.post(`${root}/turns`, { headers: { ...headers, "Idempotency-Key": crypto.randomUUID() }, data: { expected_conversation_revision: 0, expected_draft_revision: report.active_draft.revision, dataset_id: report.current_dataset_id, canonical_data_identity: dataset.canonical_data_identity, request: "Another explicit request" } })).status()).toBe(409);
+  await page.goto("/"); await page.getByRole("button", { name: "Sign out", exact: true }).click(); await expect(page).toHaveURL(/\/login$/);
+  expect((await page.request.get(root)).status()).toBe(401);
+});

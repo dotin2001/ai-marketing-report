@@ -29,6 +29,7 @@ from app.api.dependencies import AuthenticatedPrincipal, get_authenticated_princ
 from app.api.errors import APIError
 from app.core.config import Settings
 from app.db import Base
+from app.db.conversation_models import ConversationMessage, ConversationResult, ConversationTurn
 from app.db.models import (
     AnalysisResult,
     PdfExport,
@@ -50,6 +51,7 @@ from app.db.snapshots import ReportVersionSnapshot
 from app.db.testing import validate_test_database
 from app.domain.analysis_jobs import AnalysisJobServices
 from app.domain.assets import AssetServices
+from app.domain.conversations import ConversationServices
 from app.domain.dataset_reads import DatasetReadServices
 from app.domain.import_confirmation import ImportConfirmationServices
 from app.domain.import_review import ImportReviewServices
@@ -66,6 +68,7 @@ from app.pdf.version import SavedVersion
 from app.storage.coordinator import StorageCoordinator
 from app.storage.fake import FakeObjectStorage
 from app.storage.keys import TrustedKeyBuilder
+from tests.conversation_support import DeterministicConversationRunner
 
 OWNERS = {
     "owner": UUID("25000000-0000-4000-8000-000000000001"),
@@ -201,7 +204,18 @@ def make_app() -> FastAPI:
                 # Test-only deterministic queued work for the removal blocker scenario.
                 if name and name.startswith("[hold-analysis]"):
                     return False
-                return await execute_analysis(sessions, owner, report_id, job, ordinal, runner)
+                conversation_runner = DeterministicConversationRunner()
+                if name and name.startswith("[fail-first-conversation]") and ordinal == 1:
+                    conversation_runner.fail_narrative_once = True
+                return await execute_analysis(
+                    sessions,
+                    owner,
+                    report_id,
+                    job,
+                    ordinal,
+                    runner,
+                    conversation_runner=conversation_runner,
+                )
 
             def publish(owner: UUID, report_id: UUID, job: UUID, ordinal: int) -> None:
                 task = asyncio.create_task(analysis_delivery(owner, report_id, job, ordinal))
@@ -209,6 +223,9 @@ def make_app() -> FastAPI:
                 task.add_done_callback(tasks.discard)
 
             app.state.analysis_job_services = AnalysisJobServices(
+                sessions, "browser-signing-key" * 3, publisher=publish
+            )
+            app.state.conversation_services = ConversationServices(
                 sessions, "browser-signing-key" * 3, publisher=publish
             )
             app.state.version_services = VersionServices(sessions, "browser-signing-key" * 3)
@@ -268,6 +285,9 @@ async def counts(report_id: UUID) -> dict[str, int]:
                 ("exports", PdfExport),
                 ("sources", ReportSource),
                 ("analysis_results", AnalysisResult),
+                ("conversation_turns", ConversationTurn),
+                ("conversation_messages", ConversationMessage),
+                ("conversation_results", ConversationResult),
                 ("drafts", ReportDraft),
                 ("attempts", PdfExportAttempt),
             ):

@@ -53,6 +53,19 @@ npm run frontend:install
 uv --directory backend sync --locked --all-groups
 ```
 
+Conversational processing uses pinned `pandas==3.1.2` with object-typed selection
+and grouping; exact integer/Decimal totals and the existing `kpi-v1` formulas
+remain the numerical source. Development typing uses pinned
+`pandas-stubs==3.1.2.261202`. These were added with
+`uv --cache-dir backend/.uv-cache --directory backend add --bounds exact pandas`
+and the same command with `--dev --bounds exact pandas-stubs`; routine setup
+continues to use the locked sync command above. No new environment variables are
+needed. Focused processing verification:
+
+```sh
+uv --cache-dir backend/.uv-cache --directory backend run pytest tests/unit/processing/test_conversation_analysis.py tests/unit/processing/test_kpi_calculation.py
+```
+
 PDF rendering uses the pinned Playwright Python package and a locally bundled Noto Sans
 font. Install Playwright's matching Chromium binary on each local or worker runtime:
 
@@ -521,3 +534,43 @@ is a test-process-only fixture for queued work. The `--retained <report-id>` CLI
 hashes stored child rows to verify preservation without printing source content.
 Screenshots go to `/tmp/report-removal-desktop.png` and
 `/tmp/report-removal-mobile.png`, outside the repository.
+
+## Conversational analysis (#31)
+
+See [the API/UI contract](conversational-analysis-api.md) for objective selection,
+clarification, supported calculations, replacement and explicit retry behavior.
+No new environment variables are required: the worker uses the existing
+`OPENAI_API_KEY`, `OPENAI_MODEL`, timeout, PostgreSQL, broker and storage settings.
+The browser never receives model credentials. Deterministic tests do not call a
+live provider.
+
+Deploy the additive migration `e31a1b2c3d40` with the existing migration command
+before enabling conversation requests. Drain older worker processes before
+accepting `execution_kind=conversation` jobs, then run the updated worker/API.
+The default for older jobs remains `report_analysis`. For rollback, stop accepting
+conversation commands and drain jobs; retain the schema/history after any use.
+The migration refuses downgrade once conversation records exist; downgrade before
+use is verified and lossless. Never manually remove shared tables to bypass it.
+
+Use a disposable PostgreSQL database for checks. Set `APP_ENV=test`,
+`AI_LOCAL_DISABLE_DOTENV=1`, `TEST_DATABASE_URL`, `MIGRATION_DATABASE_URL` and a
+**different** `DATABASE_URL` before running commands below. Test/migration URLs
+point at the isolated test database; the application URL must not identify it.
+Browser harnesses truncate that test database, so run database and browser suites
+sequentially. No production/shared database is suitable.
+
+```sh
+npm run backend:check
+npm run database:check
+npm run frontend:check
+npm --prefix frontend run test:browser -- tests/browser/conversational-analysis.spec.ts tests/browser/report-editor.spec.ts tests/browser/version-history.spec.ts tests/browser/report-removal.spec.ts
+npm --prefix frontend run test:browser -- --config playwright.auth.config.ts
+openspec validate gh-31-add-conversational-analysis-with-clarification-q --strict
+```
+
+The two Playwright configurations start isolated FastAPI/Next servers on
+8025/3025 and 8031/3031 respectively, with PostgreSQL and deterministic
+intent/narrative/object-storage adapters. They require local Chromium; install
+it using the frontend's existing Playwright setup if absent. Real-auth tests
+exercise the actual login, session, Origin/CSRF and principal dependencies with
+a test session store. Live OpenAI/storage checks remain opt-in.

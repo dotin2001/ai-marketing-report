@@ -17,6 +17,7 @@ dependencies = [
   "redis==8.1.0",
   "sqlalchemy[asyncio]==2.1.8",
   "uvicorn[standard]==0.46.0",
+  "pandas==3.1.2",
 ]
 
 [dependency-groups]
@@ -24,6 +25,7 @@ dev = [
   "alembic==1.17.2",
   "httpx==0.28.1",
   "mypy==1.18.2",
+  "pandas-stubs==3.1.2.261202",
   "pillow==13.0.0",
   "pypdfium2==5.15.2",
   "pytest==9.0.2",

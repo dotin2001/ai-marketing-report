@@ -27,14 +27,21 @@ def test_model_uuid_and_timestamp_contract() -> None:
                 assert column.type.timezone is True
 
 
-def test_jsonb_is_reserved_for_report_version_snapshots() -> None:
+def test_jsonb_is_reserved_for_version_and_bounded_conversation_documents() -> None:
     jsonb_columns = {
         (table.name, column.name)
         for table in Base.metadata.tables.values()
         for column in table.c
         if column.type.__class__.__name__ == "JSONB"
     }
-    assert jsonb_columns <= {("report_versions", "snapshot")}
+    assert jsonb_columns <= {
+        ("report_versions", "snapshot"),
+        ("conversation_steps", "input_document"),
+        ("conversation_steps", "computation"),
+        ("conversation_questions", "constraints_document"),
+        ("conversation_answers", "value"),
+        ("conversation_results", "document"),
+    }
 
 
 def test_draft_reference_join_tables_are_declared() -> None:

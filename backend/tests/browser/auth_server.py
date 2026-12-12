@@ -1,5 +1,6 @@
 """Real auth routes/principal dependency, disposable PostgreSQL, fake session adapter."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date
@@ -17,12 +18,15 @@ from app.db import Base
 from app.db.models import Principal, Report
 from app.domain.assets import AssetServices
 from app.domain.authentication import AuthenticationService, PrincipalRepository
+from app.domain.conversations import ConversationServices
 from app.domain.sources import SourceServices
+from app.jobs.analysis_worker import execute_analysis
 from app.main import create_app
 from app.storage.coordinator import StorageCoordinator
 from app.storage.fake import FakeObjectStorage
 from app.storage.keys import TrustedKeyBuilder
 from tests.browser.editor_server import settings, target_url
+from tests.conversation_support import DeterministicConversationRunner
 from tests.unit.auth.support import MemoryStore, configured
 
 FOREIGN_REPORT = UUID("31000000-0000-4000-8000-000000000002")
@@ -50,6 +54,25 @@ def make_app() -> FastAPI:
                 names = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
                 await conn.execute(text(f"TRUNCATE TABLE {names} CASCADE"))
             sessions = async_sessionmaker(engine, expire_on_commit=False)
+            tasks: set[asyncio.Task[bool]] = set()
+
+            def publish(owner: UUID, report_id: UUID, job_id: UUID, ordinal: int) -> None:
+                task = asyncio.create_task(
+                    execute_analysis(
+                        sessions,
+                        owner,
+                        report_id,
+                        job_id,
+                        ordinal,
+                        conversation_runner=DeterministicConversationRunner(),
+                    )
+                )
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+
+            application.state.conversation_services = ConversationServices(
+                sessions, "auth-conversation-test-key", publisher=publish
+            )
             storage = StorageCoordinator(FakeObjectStorage())
             keys = TrustedKeyBuilder(environment="test", bucket=resolved.s3_bucket)
             application.state.source_services = SourceServices(sessions, storage, keys, resolved)
@@ -80,6 +103,8 @@ def make_app() -> FastAPI:
                     )
                 )
             yield
+            if tasks:
+                await asyncio.gather(*tasks)
 
     app.router.lifespan_context = lifespan
     return app

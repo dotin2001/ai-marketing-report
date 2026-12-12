@@ -66,7 +66,7 @@ function SourceReview({ source, preview, previewState, onRetry }: {
   );
 }
 
-export function ImportPage({ reportId }: { reportId: string }) {
+export function ImportPage({ reportId, returnToAnalysis = false, intentTurn }: { reportId: string; returnToAnalysis?: boolean; intentTurn?: string }) {
   const [report, setReport] = useState<ReportDetail | null>(null);
   const [reportState, setReportState] = useState<ReportState>("loading");
   const [source, setSource] = useState<SourceDetail | null>(null);
@@ -226,7 +226,8 @@ export function ImportPage({ reportId }: { reportId: string }) {
       {sourceState === "loading" && <p role="status" className="mt-8 text-sm text-neutral-700">Loading current source…</p>}
       {sourceState === "error" && <div role="alert" className="mt-8 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950"><p>Source detail could not be loaded.</p><button type="button" onClick={() => activeSourceId.current && void loadSource(activeSourceId.current)} className={`mt-2 underline ${focusClass}`}>Retry source</button></div>}
       {source && <SourceReview source={source} preview={preview} previewState={previewState} onRetry={() => void loadPreview(source.id)} />}
-      {source?.source_type === "csv" && preview?.source_type === "csv" && previewState === "ready" && <ImportReview key={`${reportId}/${source.id}`} report={report} source={source} preview={preview} refreshReport={refreshForReview} />}
+      {returnToAnalysis && <p className="mt-4 text-sm">Replacement stays in this report. Previous conversation results keep their original dataset. Validate and explicitly confirm the new CSV before returning.</p>}
+      {source?.source_type === "csv" && preview?.source_type === "csv" && previewState === "ready" && <ImportReview key={`${reportId}/${source.id}`} report={report} source={source} preview={preview} refreshReport={refreshForReview} analysisLinkLabel={returnToAnalysis ? "Return to conversation" : "Analysis"} continuationTurnId={returnToAnalysis ? intentTurn : undefined} />}
       <section className="mt-10 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="attach-heading">
         <h2 id="attach-heading" className="text-xl font-semibold text-neutral-950">Attach source data</h2>
         <div className="mt-5 flex flex-wrap gap-3" role="group" aria-label="Source type">
