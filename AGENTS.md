@@ -13,6 +13,42 @@ These instructions apply to the entire repository. More specific `AGENTS.md` fil
 
 ## Development Workflow
 
+### Issue planning and checkout locations
+
+Use the existing project checkout as the default working directory. Create issue
+planning artifacts only under its existing `openspec/changes/<change-id>/` directory,
+preserving the `gh-<number>-<slug>` convention and reusing the matching change when
+resuming. Resolve existing issue, branch, worktree, and session mappings before
+creating anything; repeated invocations must not create duplicate changes or checkouts.
+
+Do not create issue-specific folders or new Git worktrees inside the project root.
+If isolation is required, create a worktree outside the project, such as in a sibling
+`<project>.worktrees/` directory, while keeping authoritative planning in this checkout.
+Preserve existing worktrees and user files; inspect their contents and obtain explicit
+confirmation before any move or deletion.
+
+### Codex conversation registration for ai-worktree
+
+When using `$ai-worktree` in this repository, after its code checkout and
+OpenSpec change ID are selected, register the active conversation using the existing
+planning checkout's command (including when the code worktree predates this command):
+
+```sh
+npm --prefix <planning-project-root> run ai -- register <gh-issue-name> --worktree <absolute-code-worktree> --planning-root <planning-project-root> --change <change-id>
+```
+
+The code checkout and planning root are the same existing project path by default;
+`--worktree` also accepts that checkout. Use a separate verified path only when an
+existing issue mapping or required isolation selects another worktree.
+
+Run this once the change identity is known, before continuing planning; repeat it
+if that identity changes. The command reads the actual `CODEX_THREAD_ID` supplied
+by Codex. Do not invent a UUID, use `--last`, register a subagent, or substitute the
+parent conversation's ID. If that environment value is unavailable, report the
+registration limitation and use an explicitly confirmed UUID with `--session`.
+Mappings stay private under Git's common directory and are not OpenSpec approval,
+implementation authorization, or legacy Project synchronization evidence.
+
 - Use OpenSpec as the behavioral source of truth. Keep proposal, specifications, design, tasks, implementation, and tests aligned.
 - Work in dependency order: foundation, database, backend, data processing, background jobs and AI, versioning and PDF, frontend, then end-to-end verification.
 - Complete and verify one stage before expanding into the next stage unless the user explicitly asks for parallel work.

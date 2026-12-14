@@ -27,6 +27,7 @@ import {
 } from "./runtime.mjs";
 import { createTerminalPrompt, selectIssue } from "./selector.mjs";
 import { startProjectWork } from "./status-sync.mjs";
+import { discoverRepository, registerSession } from "./session-registry.mjs";
 import { TraceabilityError } from "./errors.mjs";
 import {
   createLinkRecord,
@@ -158,6 +159,17 @@ export async function runPlanningWorkflow(options = {}, dependencies = {}) {
         prompt: context.prompt,
         runCommand,
         environment: dependencies.environment,
+        onSessionStarted: async (sessionId) => {
+          const repository = await discoverRepository(repositoryRoot, { runCommand });
+          await registerSession(repository, {
+            issueName: changeId,
+            sessionId,
+            worktreePath: repositoryRoot,
+            planningRoot: repositoryRoot,
+            branch: preflight.branch,
+            changeId,
+          }, { environment: dependencies.environment });
+        },
       });
     } finally {
       await (dependencies.cleanupOwnedTemp ?? cleanupOwnedTemp)(context);

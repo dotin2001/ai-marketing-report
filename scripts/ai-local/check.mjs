@@ -17,7 +17,7 @@ function collectModules(directory) {
   });
 }
 
-const modules = [path.join(scriptsRoot, "ai-local.mjs"), ...collectModules(moduleRoot)];
+const modules = [path.join(scriptsRoot, "ai.mjs"), path.join(scriptsRoot, "ai-local.mjs"), ...collectModules(moduleRoot)];
 for (const modulePath of modules) {
   const result = spawnSync(process.execPath, ["--check", modulePath], {
     encoding: "utf8",

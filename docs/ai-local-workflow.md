@@ -24,7 +24,38 @@ AI_LOCAL_CONFIG=ai-local.fork.json npm run ai:local -- --help
 
 The config path may be absolute, but `runtimeDirectory` must remain a safe repository-relative directory.
 
-## Planning
+## Staged planning with ai-worktree
+
+From the existing project checkout, invoke the Codex skill:
+
+```text
+$ai-worktree https://github.com/dotin2001/ai-marketing-report/issues/33
+```
+
+This flow uses the existing checkout by default and creates issue planning files only
+in `openspec/changes/<change-id>/`, following the existing `gh-<number>-<slug>` naming
+convention. It resolves existing changes, branches, registered worktrees, and session
+mappings before creating anything. Repeating the invocation or resuming an issue
+reuses the same selected change and checkout, including when the issue title changes.
+It does not create an issue-specific directory at the project root.
+
+When branch isolation is required, new worktrees belong outside the project, for
+example in a sibling `<project>.worktrees/` container. Authoritative OpenSpec files
+stay in the existing planning checkout. Existing issue folders and worktrees are
+preserved; cleanup requires inspecting their contents and separate confirmation.
+
+Follow `AGENTS.md` to register the active Codex conversation with `npm run ai -- register`.
+The code and planning paths may both be the existing checkout. Use `npm run ai -- list`
+to inspect mappings and `npm run ai -- gh-33` (or the full change name) to resume an
+explicitly selected conversation. These session commands do not create worktrees or
+new OpenSpec changes; `--new` creates a conversation for the selected existing checkout.
+
+The skill drafts a proposal, clarifies essentials, obtains plan confirmation, and
+continues the same change with `openspec-propose`. It stops before implementation.
+The legacy npm planner below has a separate Project status/traceability flow and is
+not a substitute for the skill's intermediate proposal-confirmation step.
+
+## Legacy npm planning
 
 Run:
 

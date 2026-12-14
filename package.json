@@ -5,6 +5,7 @@
   "type": "module",
   "packageManager": "npm@10.9.8",
   "scripts": {
+    "ai": "node scripts/ai.mjs",
     "ai:local": "node scripts/ai-local.mjs",
     "test": "node --test scripts/ai-local/__tests__/*.test.mjs",
     "check": "node scripts/ai-local/check.mjs",
