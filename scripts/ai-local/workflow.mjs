@@ -163,6 +163,7 @@ export async function runPlanningWorkflow(options = {}, dependencies = {}) {
           const repository = await discoverRepository(repositoryRoot, { runCommand });
           await registerSession(repository, {
             issueName: changeId,
+            issueTitle: issue.title,
             sessionId,
             worktreePath: repositoryRoot,
             planningRoot: repositoryRoot,

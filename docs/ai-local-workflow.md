@@ -55,6 +55,106 @@ continues the same change with `openspec-propose`. It stops before implementatio
 The legacy npm planner below has a separate Project status/traceability flow and is
 not a substitute for the skill's intermediate proposal-confirmation step.
 
+## Persistent Codex issue conversations
+
+The launcher can also be installed globally for every Git repository. See
+[global installation and usage](ai-issue.md). The global `ai-issue` command
+uses the same implementation and Git-private mappings as this project's npm alias;
+no migration or duplicate registration is required.
+
+Use the same reusable command after closing Terminal or restarting your computer:
+
+```sh
+npm run ai list
+npm run ai gh-33
+npm run ai gh-33-production-readiness-review
+npm run ai gh-30-simplify-analysis-entry-upload-csv-and-enter-a-r-90ddbc42
+npm run ai -- gh-33 --new
+```
+
+The launcher resolves an explicit stored UUID, verifies its repository and checkout,
+and runs `codex resume <UUID> --cd <checkout>` with your terminal's stdin, stdout and
+stderr. It supplies no prompt: Codex opens the original history and waits for your
+next message. It never uses `--last`, starts implementation, regenerates OpenSpec
+artifacts, creates a worktree or silently starts another conversation. `--new` is
+the explicit way to create a separate conversation; previous records remain selectable.
+
+The ai-worktree workflow registers the actual active `CODEX_THREAD_ID` as soon as
+the issue, existing checkout and change ID are known. See the command in
+[AGENTS.md](../AGENTS.md). Provide `--title` with the actual GitHub issue title as
+one safely quoted argument. Registration otherwise reuses a known title or performs
+a read-only `gh issue view` against the GitHub `origin`; if offline, enter the title
+when prompted. Without an active UUID, register only a UUID you explicitly verified
+with `--session`. The legacy planner also registers its streamed native thread UUID
+and issue title even if later planning fails. Registration does not approve a proposal.
+
+Mappings remain in the existing `<git-common-dir>/ai-sessions/` registry, outside
+tracked files. Find it with `npm run ai list` or `git rev-parse --git-common-dir`.
+This deliberately reuses the existing location rather than migrate records to a new
+global `sessions.json`. A Git common directory identifies one local repository,
+shares its mappings across linked worktrees, and prevents collisions with other
+projects. Each record contains issue number/title, change ID, branch, planning root
+(`planningRoot`), working checkout (`worktreePath`), UUID, Codex home, registration
+time, creation time and last activity time. Files use mode `0600`; the registry uses
+`0700`. Per-thread locks serialize updates and atomic, synced-file replacement
+preserves complete records across concurrent processes. Old v1 records remain
+readable and are enriched in place when used. Repeated registration preserves the
+original creation and registration times.
+
+Creation time comes from native metadata when available, otherwise from the first
+registration. Last activity advances at registration, resume and normal launcher
+exit, incorporating native timestamps when read. Abrupt termination can leave this
+timestamp at the last recorded launch; it does not lose native conversation history.
+No credentials, raw remote URLs, prompts, conversation previews or history are stored
+in these mappings. Codex retains its own history under the selected `CODEX_HOME`
+(default `~/.codex`). Preserve both the private Git registry and native Codex home
+when backing up or moving machines: a fresh clone alone has neither mapping nor history.
+
+For older issues without mappings, the launcher inspects paginated native metadata
+for the repository's existing checkouts, including the authoritative planning
+checkout and archived sessions. It matches issue/change markers and captured Git
+branch metadata, offers numbered choices when ambiguous, then asks before adopting
+any UUID. If no issue markers are available, it labels cwd-only candidates as
+unclassified and requires you to identify and confirm the original conversation.
+Known foreign origins, other issue/change identities and subagents are excluded.
+If none exists, it asks whether to start a new conversation; declining makes no new
+session or artifacts. If metadata access fails, it stops instead of treating the
+failure as evidence that history is absent.
+
+A clean existing checkout can switch back to its saved local branch. If that would
+carry uncommitted changes, or if there are unresolved merge conflicts, resumption
+stops and preserves the files. Ordinary edits on the correct branch are reported
+and retained. Missing or moved worktrees require verified recovery; the launcher
+never creates replacements, stashes edits, resets branches or deletes files.
+If `session_registry_busy` names a lock left by an interrupted update, inspect its
+PID/hostname and remove only that lock after verifying the owning process stopped.
+Mappings remain readable while an update lock exists.
+
+The adapter was checked against Codex CLI `0.171.0` and its generated app-server
+protocol. Incompatible CLI/protocol errors stop without a fallback. Native history
+and resumption are described in the [Codex CLI reference](https://developers.openai.com/codex/cli/reference/)
+and [app-server documentation](https://developers.openai.com/codex/app-server/).
+
+Verify locally with:
+
+```sh
+node --test scripts/ai-local/__tests__/sessions.test.mjs
+AI_SESSION_NATIVE_SMOKE=1 node --test --test-name-pattern='installed native' scripts/ai-local/__tests__/sessions.test.mjs
+npm test
+npm run check
+```
+
+The default tests register in a child process, let it exit, perform concurrent
+updates from other processes and resume the identical UUID from a fresh process.
+They also check v1 upgrades, repository isolation, explicit candidate selection,
+branch conflicts, retained artifacts and inherited terminal streams. The optional
+`AI_SESSION_NATIVE_SMOKE=1` check uses the installed Codex CLI with an isolated
+temporary Codex home; it verifies that a second app-server process reads the same
+UUID and that its fixture history remains on disk. It makes no model call and does
+not touch your actual Codex history. A real laptop reboot and manual interactive
+history inspection remain an operator acceptance check; no test claims to reboot
+the machine or conduct an unrelated issue #33 planning conversation.
+
 ## Legacy npm planning
 
 Run:

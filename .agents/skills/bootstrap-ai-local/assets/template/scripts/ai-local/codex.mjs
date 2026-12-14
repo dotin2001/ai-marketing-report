@@ -83,6 +83,7 @@ export async function runCodexPlanning({
   timeoutMs = 20 * 60_000,
   runCommand = runProcess,
   environment = process.env,
+  onSessionStarted,
 }) {
   const lastMessage = await createOwnedTemp(runtimePaths, "codex-last-message", "");
   const eventLogPath = path.join(runtimePaths.events, `${attemptId}.jsonl`);
@@ -99,6 +100,17 @@ export async function runCodexPlanning({
   ];
 
   let result;
+  let streamed = "";
+  let registration = Promise.resolve();
+  let registrationError;
+  const capturedIds = new Set();
+  function captureSession(event) {
+    if (!onSessionStarted || event?.type !== "thread.started") return;
+    const id = event.thread_id;
+    if (capturedIds.has(id)) return;
+    capturedIds.add(id);
+    registration = registration.then(() => onSessionStarted(id)).catch((error) => { registrationError = error; });
+  }
   try {
     result = await runCommand("codex", args, {
       cwd: repositoryRoot,
@@ -106,6 +118,16 @@ export async function runCodexPlanning({
       stdin: prompt,
       timeoutMs,
       maxOutputBytes: 4 * 1024 * 1024,
+      onStdout(chunk) {
+        streamed += chunk;
+        let newline;
+        while ((newline = streamed.indexOf("\n")) !== -1) {
+          const line = streamed.slice(0, newline);
+          streamed = streamed.slice(newline + 1);
+          try { captureSession(JSON.parse(line)); } catch { /* Non-JSON progress is handled below. */ }
+        }
+        if (streamed.length > 1024 * 1024) streamed = "";
+      },
     });
   } catch (error) {
     await cleanupOwnedTemp(lastMessage);
@@ -126,8 +148,13 @@ export async function runCodexPlanning({
       event = { type: "unparsed_codex_output", output: redact(line).slice(0, 4096) };
     }
     events.push(event);
+    captureSession(event);
     await appendRedactedEvent(eventLogPath, event);
   }
+  if (streamed.trim()) {
+    try { captureSession(JSON.parse(streamed)); } catch { /* Bounded diagnostic only. */ }
+  }
+  await registration;
 
   let finalOutput = "";
   try {
@@ -135,6 +162,8 @@ export async function runCodexPlanning({
   } finally {
     await cleanupOwnedTemp(lastMessage);
   }
+
+  if (registrationError) throw registrationError;
 
   if (result.timedOut) {
     throw new CodexError("codex_timeout", "Codex proposal generation timed out.", {

@@ -34,8 +34,13 @@ OpenSpec change ID are selected, register the active conversation using the exis
 planning checkout's command (including when the code worktree predates this command):
 
 ```sh
-npm --prefix <planning-project-root> run ai -- register <gh-issue-name> --worktree <absolute-code-worktree> --planning-root <planning-project-root> --change <change-id>
+npm --prefix <planning-project-root> run ai -- register <gh-issue-name> --worktree <absolute-code-worktree> --planning-root <planning-project-root> --change <change-id> --title "<actual-issue-title>"
 ```
+
+The installed global equivalent is `ai-issue register` with the same arguments,
+run with cwd set to the planning project root. Both commands share the same private
+registry; run either once, not both. Other repositories can use the global command
+without adding npm scripts. See `docs/ai-issue.md` for installation and usage.
 
 The code checkout and planning root are the same existing project path by default;
 `--worktree` also accepts that checkout. Use a separate verified path only when an
@@ -46,6 +51,9 @@ if that identity changes. The command reads the actual `CODEX_THREAD_ID` supplie
 by Codex. Do not invent a UUID, use `--last`, register a subagent, or substitute the
 parent conversation's ID. If that environment value is unavailable, report the
 registration limitation and use an explicitly confirmed UUID with `--session`.
+Pass the actual issue title obtained during issue inspection as one argument;
+never interpolate it as shell code. Without `--title`, registration reuses a known
+title or attempts a read-only GitHub lookup, then asks for it when unavailable.
 Mappings stay private under Git's common directory and are not OpenSpec approval,
 implementation authorization, or legacy Project synchronization evidence.
 

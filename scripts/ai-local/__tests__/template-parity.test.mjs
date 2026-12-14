@@ -30,6 +30,7 @@ const sharedFiles = [
   "status-sync.mjs",
   "sync-workflow.mjs",
   "workflow.mjs",
+  "session-registry.mjs",
   "verification.mjs",
   "schemas/verification.schema.json",
 ];

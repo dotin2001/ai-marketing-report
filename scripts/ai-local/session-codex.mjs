@@ -84,18 +84,18 @@ export async function connectCodex({ cwd, environment = process.env, spawnProces
         if (result?.thread?.id !== id) throw sessionError("session_identity_conflict", "Codex returned a different thread UUID.");
         return result.thread;
       } catch (error) {
-        if (error.code !== "codex_metadata_failed" || !error.message.endsWith(`thread not loaded: ${id}`)) throw error;
+        if (error.code !== "codex_metadata_failed" || !/(?:thread not loaded:|no rollout found|thread not found|no thread found)/i.test(error.message)) throw error;
       }
       throw sessionError("codex_session_missing", `No stored Codex conversation exists for ${id}.`);
     },
-    async list(cwd) {
+    async list(cwd, { archived = false } = {}) {
       const threads = [];
       const seen = new Set();
       let cursor = null;
       do {
-        const page = await request("thread/list", { cwd, cursor, limit: 100, modelProviders: [], sourceKinds: ["cli", "vscode", "exec", "appServer"], sortKey: "created_at" });
+        const page = await request("thread/list", { cwd, archived, cursor, limit: 100, modelProviders: [], sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"], sortKey: "created_at" });
         if (!Array.isArray(page?.data)) throw sessionError("codex_metadata_failed", "Codex returned invalid thread metadata.");
-        threads.push(...page.data.filter((thread) => UUID.test(thread.id) && thread.cwd === cwd));
+        threads.push(...page.data.filter((thread) => UUID.test(thread.id) && thread.cwd === cwd && !thread.parentThreadId));
         cursor = page.nextCursor;
         if (cursor && seen.has(cursor)) throw sessionError("codex_metadata_failed", "Codex pagination cursor repeated.");
         seen.add(cursor);
